@@ -27,7 +27,7 @@ class _DedupIndex:
     def __init__(self) -> None:
         self._raw: list[tuple[int, int]] = []
         self._starts: list[int] = []
-        self._ends:   list[int] = []
+        self._ends: list[int] = []
 
     def add(self, start: int, length: int) -> None:
         if length > 0 and start >= 0:
@@ -45,7 +45,7 @@ class _DedupIndex:
             else:
                 merged.append((s, e))
         self._starts = [r[0] for r in merged]
-        self._ends   = [r[1] for r in merged]
+        self._ends = [r[1] for r in merged]
 
     def overlaps(self, start: int, length: int) -> bool:
         if length <= 0 or start < 0 or not self._starts:
@@ -58,3 +58,16 @@ class _DedupIndex:
 
     def __len__(self) -> int:
         return len(self._starts)
+
+
+# Below this integrity a filesystem record probably points at data that was
+# overwritten since (a deleted entry whose clusters were reused). Its ranges
+# are not claimed, so the carver can still find what now lives there.
+CLAIM_MIN_INTEGRITY = 50
+
+
+def claimed_runs(info: dict) -> list[tuple[int, int]]:
+    """Data runs of a filesystem record that the carving pass should skip."""
+    if int(info.get("integrity", 100) or 0) < CLAIM_MIN_INTEGRITY:
+        return []
+    return [(int(s), int(n)) for s, n in info.get("data_runs") or () if int(n) > 0]

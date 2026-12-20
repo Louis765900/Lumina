@@ -5,21 +5,88 @@ Detects all JFIF / Exif / raw DCT variants and validates candidates via
 standard JPEG marker inspection (SOI + 0xFF marker byte + known app/frame
 segments within the first 256 B).
 
-Fragmentation handling: when the naive FF D9 lookup fails or returns a
-suspiciously small file (< 2 KB), `estimate_size()` falls back to a full
-syntactic marker walk inspired by FileScraper / JPEG-Restorer. The parser
-follows the ISO/IEC 10918-1 segment structure byte-by-byte on the buffer
-already in RAM — no disk I/O, no thread blocking. Bad-sector recovery
-(1 MB skip on OSError/WinError 483) remains the FileCarver's
-responsibility upstream.
+Size: the ISO/IEC 10918-1 segment structure is walked from SOI to EOI.
+Length-prefixed segments are skipped whole, so the EXIF block of a camera
+photo — which holds a complete thumbnail JPEG with its own FF D9 — never ends
+the photo early. Entropy-coded data is searched for the next real marker
+(FF followed by anything but 00, FF or RSTn) with one regex call per window.
+
+`measure()` walks through the source (photos are often larger than the
+scan block) and claims a complete photo, so the EXIF thumbnail and the TIFF
+header inside the EXIF block are not reported as separate files. A photo
+cut short (integrity 70) is not claimed: its walk may have run a few hundred
+bytes into whatever file follows.
+`estimate_size()` does the same walk on the in-memory block only.
 """
 
 from __future__ import annotations
 
-from .base_plugin import BaseCarverPlugin
+import re
+from collections.abc import Callable
+
+from ._source_view import ReadAt, SourceView
+from .base_plugin import REJECT, BaseCarverPlugin, Measurement
 
 # Integrity scoring for fragmented reassembly (see estimate_size)
 _FRAGMENT_MIN_SIZE = 2048  # bytes — below this, naive footer is suspect
+
+# A real marker inside entropy-coded data: FF then anything but stuffing (00),
+# fill (FF) or a restart marker (D0-D7).
+_SCAN_MARKER = re.compile(rb"\xff[^\x00\xd0-\xd7\xff]")
+_SCAN_WINDOW = 1024 * 1024
+_MAX_JPEG = 128 * 1024 * 1024
+
+Getter = Callable[[int, int], bytes]
+
+
+def walk_jpeg(get: Getter, limit: int = _MAX_JPEG) -> tuple[int, int] | None:
+    """
+    Walk a JPEG from its SOI at relative offset 0.
+
+    Returns ``(size_bytes, integrity)``: integrity 100 when EOI is reached,
+    70 when the structure breaks after at least one scan (truncated or
+    fragmented file; the size stops at the last good marker). Returns None
+    when it breaks before any scan (headers unreadable).
+    """
+    p = 2
+    last_valid_end: int | None = None
+    while p < limit:
+        hdr = get(p, 4)
+        if len(hdr) < 2 or hdr[0] != 0xFF:
+            break
+        if hdr[1] == 0xFF:  # fill byte
+            p += 1
+            continue
+        marker = hdr[1]
+        if marker == 0xD9:
+            return p + 2, 100
+        if marker in (0x00, 0x01) or 0xD0 <= marker <= 0xD7:
+            p += 2  # stuffing / TEM / stray RST: no payload
+            continue
+        if marker == 0xD8 or marker < 0xC0 or len(hdr) < 4:
+            break
+        seg_len = (hdr[2] << 8) | hdr[3]
+        if seg_len < 2:
+            break
+        p += 2 + seg_len
+        if marker != 0xDA:
+            continue
+        # Entropy-coded data until the next real marker.
+        while p < limit:
+            chunk = get(p, _SCAN_WINDOW + 1)
+            m = _SCAN_MARKER.search(chunk)
+            if m is not None:
+                p += m.start()
+                last_valid_end = p
+                break
+            if len(chunk) <= _SCAN_WINDOW:
+                return (last_valid_end, 70) if last_valid_end else None
+            p += _SCAN_WINDOW
+        else:
+            break
+    if last_valid_end:
+        return last_valid_end, 70
+    return None
 
 
 class JpegPlugin(BaseCarverPlugin):
@@ -74,6 +141,24 @@ class JpegPlugin(BaseCarverPlugin):
                 return True
         return False
 
+    def measure(
+        self,
+        data: bytes,
+        start: int,
+        footer: bytes | None,
+        read_at: ReadAt | None,
+        abs_offset: int,
+    ) -> Measurement | None:
+        view = SourceView(data, start, read_at, abs_offset)
+        walked = walk_jpeg(view.get)
+        if walked is None:
+            # Headers that cannot be walked even with the whole source at hand:
+            # random bytes that happen to start with FF D8 FF.
+            return REJECT if view.can_read_ahead else None
+        size, integrity = walked
+        # A broken walk may have run into the next file: claim only complete photos.
+        return Measurement(size, integrity, claims=integrity == 100)
+
     def estimate_size(
         self,
         data: bytes,
@@ -81,123 +166,33 @@ class JpegPlugin(BaseCarverPlugin):
         footer: bytes | None,
     ) -> tuple[int, int]:
         """
-        Locate the end of a JPEG starting at `start`.
+        Locate the end of a JPEG starting at `start` within `data` only.
 
-        Strategy:
-          1. Fast path — naive search for FF D9. If found AND the resulting
-             file is ≥ 2 KB, trust it (integrity 100).
-          2. Slow path — syntactic marker walk (`_parse_structure`) that
-             follows the JPEG segment structure. Used when the naive footer
-             is missing or suspiciously close to the header (possible
-             fragment with a premature 0xFF 0xD9 sequence inside entropy
-             data that wasn't properly byte-stuffed in a corrupt source).
+        The structural walk is authoritative. A naive FF D9 search is only a
+        last resort when the headers cannot be walked: it would otherwise stop
+        at the end of the EXIF thumbnail of every camera photo.
         """
-        # ── 1. Fast path ──────────────────────────────────────────────────
+        walked = self._parse_structure(data, start)
+        if walked[1] != 75:
+            return walked
         end = data.find(b"\xFF\xD9", start + 4)
-        if end != -1:
-            size = end - start + 2
-            if size >= _FRAGMENT_MIN_SIZE:
-                return max(1, size // 1024), 100
+        if end != -1 and end - start + 2 >= _FRAGMENT_MIN_SIZE:
+            return max(1, (end - start + 2) // 1024), 75
+        return walked
 
-        # ── 2. Syntactic fallback ─────────────────────────────────────────
-        return self._parse_structure(data, start)
-
-    # ── Internal: JPEG structural parser ──────────────────────────────────
     def _parse_structure(self, data: bytes, start: int) -> tuple[int, int]:
         """
-        Walk the JPEG segment structure starting at `start` and return
-        (size_kb, integrity_score).
-
-        - Returns (size, 100) when a real EOI (FF D9) is found via parsing.
-        - Returns (size, 70) when the parser finishes cleanly without EOI
-          (fragment reassembly — last valid scan boundary used).
-        - Returns (default_size_kb, 75) when an invalid marker is hit
-          (MIME already validated upstream, so we keep a reasonable guess).
-
-        No I/O is performed — only operates on `data` already in RAM.
+        Walk the JPEG at `start` inside `data` and return (size_kb, integrity):
+        100 at EOI, 70 when the scan data ends without EOI (fragment), and
+        (default_size_kb, 75) when the headers cannot be walked.
         """
-        n = len(data)
-        # SOI (FF D8) is at [start, start+1]; payload begins after.
-        p = start + 2
-        last_valid_end: int | None = None
 
-        while p < n - 1:
-            # Expect a marker prefix 0xFF
-            if data[p] != 0xFF:
-                break
+        def get(rel: int, length: int) -> bytes:
+            lo = start + rel
+            return data[lo: lo + length]
 
-            # Collapse fill bytes (FF FF FF ... FF XX)
-            while p + 1 < n and data[p + 1] == 0xFF:
-                p += 1
-            if p + 1 >= n:
-                break
-            marker = data[p + 1]
-
-            # Byte stuffing (FF 00) — shouldn't appear outside entropy, treat as benign
-            if marker == 0x00:
-                p += 2
-                continue
-
-            # RSTn markers (FF D0..D7) — standalone, no payload
-            if 0xD0 <= marker <= 0xD7:
-                p += 2
-                continue
-
-            # EOI (FF D9) — clean end of image
-            if marker == 0xD9:
-                size_bytes = (p + 2) - start
-                return max(1, size_bytes // 1024), 100
-
-            # SOS (FF DA) — Start of Scan: header segment then entropy data
-            if marker == 0xDA:
-                if p + 4 > n:
-                    break
-                seg_len = (data[p + 2] << 8) | data[p + 3]
-                if seg_len < 2:
-                    break
-                p += 2 + seg_len  # skip SOS segment header
-                # Now scan entropy-coded data byte-by-byte until we hit a
-                # real marker (FF XX where XX != 0x00 and XX != 0xFF).
-                # RSTn markers (FF D0..D7) are legal inside the scan stream.
-                while p < n - 1:
-                    if data[p] == 0xFF:
-                        nxt = data[p + 1]
-                        if nxt == 0x00:
-                            p += 2           # stuffed literal 0xFF
-                            continue
-                        if nxt == 0xFF:
-                            p += 1           # fill byte, keep looking
-                            continue
-                        if 0xD0 <= nxt <= 0xD7:
-                            p += 2           # restart marker, still in scan
-                            continue
-                        # genuine marker — end of this scan
-                        last_valid_end = p
-                        break
-                    p += 1
-                else:
-                    break
-                continue
-
-            # Standard length-prefixed segments: APPn, DQT, DHT, SOFn, DRI,
-            # COM, etc. Layout: FF XX LEN_HI LEN_LO <payload (LEN-2 bytes)>
-            if 0xC0 <= marker <= 0xFE:
-                if p + 4 > n:
-                    break
-                seg_len = (data[p + 2] << 8) | data[p + 3]
-                if seg_len < 2:
-                    break
-                p += 2 + seg_len
-                continue
-
-            # Unknown marker — corruption, give up structural walk
-            break
-
-        # Clean walk but no EOI → treat as reassembled fragment
-        if last_valid_end is not None:
-            size_bytes = last_valid_end - start
-            if size_bytes > 0:
-                return max(1, size_bytes // 1024), 70
-
-        # Fallback: parser blocked on garbage — MIME already passed upstream
-        return self.default_size_kb, 75
+        walked = walk_jpeg(get, len(data) - start)
+        if walked is None:
+            return self.default_size_kb, 75
+        size, integrity = walked
+        return max(1, -(-size // 1024)), integrity

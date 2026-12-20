@@ -10,7 +10,7 @@ import struct
 import tempfile
 from collections.abc import Callable
 
-from app.core.fs_parser import FAT32Parser, detect_fs
+from app.core.fs_parser import FAT32Parser, _lfn_checksum, detect_fs
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -292,17 +292,18 @@ def make_83_entry(
     return bytes(entry)
 
 
-def make_lfn_entry(seq: int, chars: str, is_last: bool = False) -> bytes:
-    """Build a 32-byte LFN directory entry."""
+def make_lfn_entry(seq: int, chars: str, is_last: bool = False, checksum: int = 0) -> bytes:
+    """Build a 32-byte LFN directory entry (checksum of its 8.3 entry at 0x0D)."""
     entry = bytearray(32)
     seq_byte = seq | (0x40 if is_last else 0)
     entry[0x00] = seq_byte
     entry[0x0B] = 0x0F  # LFN attribute
+    entry[0x0D] = checksum
     # Encode up to 13 chars
     utf16 = chars[:13].encode("utf-16-le").ljust(26, b"\xff")
     entry[0x01:0x0B] = utf16[0:10]   # chars 1-5
     entry[0x0E:0x1A] = utf16[10:22]  # chars 6-11
-    entry[0x1C:0x1E] = utf16[22:24]  # chars 12-13
+    entry[0x1C:0x20] = utf16[22:26]  # chars 12-13
     return bytes(entry)
 
 
@@ -393,8 +394,8 @@ class TestFAT32DirectoryParsing:
 
     def test_walk_dir_lfn_entry(self):
         """LFN entry before 8.3 → long name used."""
-        lfn = make_lfn_entry(1, "LongFileName", is_last=True)
         short = make_83_entry("LONGFI~1", "TXT", file_size=100, start_cluster_lo=5)
+        lfn = make_lfn_entry(1, "LongFileName", is_last=True, checksum=_lfn_checksum(short[:11]))
         entries = lfn + short + make_end_entry()
         parser, fd, path = self._make_fs_with_dir_cluster(entries)
         try:

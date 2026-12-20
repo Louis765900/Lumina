@@ -14,7 +14,8 @@ from pathlib import Path
 
 from PyQt6.QtCore import QThread, pyqtSignal
 
-from app.core.dedup import _DedupIndex
+from app.core.dedup import _DedupIndex, claimed_runs
+from app.core.file_carver import ClaimSet
 from app.core.i18n import t
 from app.core.platform import to_raw_device as _to_raw_device
 from app.core.recovery import ensure_lumina_log
@@ -24,6 +25,8 @@ ensure_lumina_log()
 _log = logging.getLogger("lumina.recovery")
 _NATIVE_UNAVAILABLE_ERROR = "Native engine unavailable for this source."
 _NATIVE_VALIDATION_WINDOW = 4 * 1024 * 1024
+# Read first for every candidate; the 4 MB window only for those that pass.
+_NATIVE_PRECHECK_WINDOW = 64 * 1024
 
 
 def _is_local_image_source(device: str) -> bool:
@@ -372,13 +375,15 @@ class ScanWorker(QThread):
         native_buffer: list[dict] = []
         seen: set[tuple[int, str]] = set()
         counter: dict[str, int] = {}
+        claims = ClaimSet()
 
         self.status_text.emit("Moteur natif rapide — analyse des signatures.")
 
         with open(raw_path, "rb") as fh:
 
             def _on_candidates(batch: list[NativeCandidate]) -> None:
-                for candidate in batch:
+                # Ascending offsets: a container must be seen before its contents.
+                for candidate in sorted(batch, key=lambda c: c.offset):
                     key = (candidate.offset, candidate.signature_id)
                     if key in seen:
                         continue
@@ -390,6 +395,7 @@ class ScanWorker(QThread):
                         candidate,
                         counter,
                         dedup_check,
+                        claims,
                     )
                     if info is not None:
                         info = self._prepare_file_info(info)
@@ -425,10 +431,23 @@ class ScanWorker(QThread):
         candidate,
         counter: dict[str, int],
         dedup_check,
+        claims: ClaimSet | None = None,
     ) -> dict | None:
+        if claims is not None and claims.contains(candidate.offset):
+            return None  # inside an already recovered container: skip the read
         window_base = max(0, candidate.offset - 4)
         fh.seek(window_base)
-        data = fh.read(_NATIVE_VALIDATION_WINDOW)
+        data = fh.read(_NATIVE_PRECHECK_WINDOW)
+        if carver.quick_reject(candidate.signature_id, data, candidate.offset - window_base):
+            return None
+        if len(data) == _NATIVE_PRECHECK_WINDOW:
+            fh.seek(window_base)
+            data = fh.read(_NATIVE_VALIDATION_WINDOW)
+
+        def read_at(offset: int, length: int) -> bytes:
+            fh.seek(offset)
+            return fh.read(length)
+
         file_info, _reason = carver.build_file_info_from_candidate(
             signature_id=candidate.signature_id,
             candidate_offset=candidate.offset,
@@ -438,6 +457,8 @@ class ScanWorker(QThread):
             counter=counter,
             dedup_check=dedup_check,
             source="native_carver",
+            read_at=read_at,
+            claims=claims,
         )
         return file_info
 
@@ -473,7 +494,7 @@ class ScanWorker(QThread):
 
                     def _fs_file(info: dict) -> None:
                         self._pause_event.wait()
-                        for start, length in info.get("data_runs", ()):
+                        for start, length in claimed_runs(info):
                             dedup_index.add(start, length)
                         info = self._prepare_file_info(info)
                         with self._lock:
@@ -530,7 +551,7 @@ class ScanWorker(QThread):
         return dedup_index, fs_ok, fs_name, count
 
     def _run_quick_metadata(self, raw_dev: str) -> None:
-        self.status_text.emit("Scan rapide — lecture des métadonnées NTFS.")
+        self.status_text.emit("Scan rapide — lecture du système de fichiers.")
         self.progress.emit(0)
 
         _dedup_index, fs_ok, _fs_name, _count = self._enumerate_filesystem_metadata(
@@ -554,7 +575,7 @@ class ScanWorker(QThread):
                 self.error.emit(message)
             else:
                 self.status_text.emit(
-                    f"Scan rapide terminé — {n} fichier(s) supprimé(s) récupérable(s)."
+                    f"Scan rapide terminé — {n} fichier(s) trouvé(s) avec leur nom d'origine."
                 )
         self.progress.emit(100)
 

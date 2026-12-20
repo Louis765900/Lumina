@@ -303,6 +303,26 @@ class TestPlatformModule(unittest.TestCase):
             result = to_raw_device("\\\\.\\C:")
             self.assertEqual(result, "\\\\.\\C:")
 
+    def test_to_raw_device_win32_keeps_image_file(self):
+        """A disk image on C: must be scanned, not the whole C: volume."""
+        import tempfile
+
+        from app.core.platform import to_raw_device
+        with tempfile.NamedTemporaryFile(suffix=".img", delete=False) as tmp:
+            path = tmp.name
+        try:
+            with patch("app.core.platform.PLATFORM", "win32"):
+                self.assertEqual(to_raw_device(path), path)
+        finally:
+            os.unlink(path)
+
+    def test_to_raw_device_win32_rejects_missing_file(self):
+        from app.core.platform import to_raw_device
+        with patch("app.core.platform.PLATFORM", "win32"):
+            with self.assertRaises(ValueError):
+                to_raw_device("C:\\nope\\missing.img")
+            self.assertEqual(to_raw_device("D:\\"), "\\\\.\\D:")
+
     def test_to_raw_device_macos_already_raw(self):
         from app.core.platform import to_raw_device
         with patch("app.core.platform.PLATFORM", "darwin"):

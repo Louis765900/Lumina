@@ -16,11 +16,12 @@ import threading
 import unicodedata
 import xml.etree.ElementTree as ET
 
-from PyQt6.QtCore import QRectF, Qt, QThread, QTimer, pyqtSignal
+from PyQt6.QtCore import QEvent, QRectF, Qt, QThread, QTimer, QUrl, pyqtSignal
 from PyQt6.QtGui import (
     QAction,
     QColor,
     QCursor,
+    QDesktopServices,
     QFont,
     QImage,
     QPainter,
@@ -45,6 +46,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from app.core.extraction import iter_file_bytes, plan_reads, recovery_relpath, unique_path
 from app.core.recovery import (
     default_recovery_dir,
     ensure_lumina_log,
@@ -153,10 +155,11 @@ _TYPE_GROUPS: dict[str, set[str]] = {
     "Images":    {"JPG","JPEG","PNG","BMP","GIF","TIFF","WEBP","HEIC","HEIF","PSD","SVG",
                   "CR2","CR3","NEF","ARW","DNG","ORF","RW2","RAF","PEF","SRW","AI","EPS","INDD",
                   "WMF"},
-    "Vidéos":    {"MP4","MOV","MKV","AVI","FLV","WMV","MPG","M2TS","3GP","VOB","RM","MXF","MKA"},
-    "Audio":     {"MP3","WAV","FLAC","AAC","OGG","WMA","M4A","AIFF","OPUS","APE","WV"},
+    "Vidéos":    {"MP4","MOV","MKV","AVI","FLV","WMV","MPG","M2TS","3GP","VOB","RM","MXF","MKA",
+                  "WEBM","M2V","M4V","3G2","F4V","OGV","DAT"},
+    "Audio":     {"MP3","WAV","FLAC","AAC","OGG","WMA","M4A","AIFF","OPUS","APE","WV","MP2","MID"},
     "Documents": {"PDF","DOC","DOCX","XLS","XLSX","PPT","PPTX","ODT","ODS","TXT",
-                  "HTML","XML","RTF","EML","PST","VCF","ICS","DWG","ACCDB"},
+                  "HTML","XML","RTF","EML","PST","VCF","ICS","DWG","ACCDB","MSG","VSD"},
     "Archives":  {"ZIP","RAR","7Z","GZ","BZ2","XZ","TAR","ISO","EPUB","CAB","SWF"},
     "Autres":    set(),   # tout le reste
 }
@@ -272,8 +275,8 @@ class FileThumb(QWidget):
         )
         self._chk.stateChanged.connect(self._on_check)
 
-        # ── Badge NTFS (fichiers issus de la MFT) ────────────────────────────
-        if info.get("source") == "mft":
+        # ── Badge FS (nom d'origine lu dans la MFT, la FAT, ...) ─────────────
+        if _from_filesystem(info):
             fs_tag = info.get("fs", "MFT")
             badge = QLabel(fs_tag, thumb_area)
             badge.setToolTip("Nom d'origine récupéré depuis le système de fichiers")
@@ -288,14 +291,14 @@ class FileThumb(QWidget):
         # ── Badge statut supprime/actif ───────────────────────────────────────
         if info.get("deleted"):
             del_badge = QLabel("DEL", thumb_area)
-            del_badge.setToolTip("Fichier supprime - entree MFT toujours lisible")
+            del_badge.setToolTip("Fichier supprime - son entree est toujours lisible")
             del_badge.setGeometry(2, 80, 28, 14)
             del_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
             del_badge.setStyleSheet(
                 f"background-color: {_WARN}; color: {_BEVEL_LIGHT};"
                 f"font-size: 9px; font-weight: 800; font-family: {_FONT}; border-radius: 2px;"
             )
-        elif info.get("source") == "mft" and not info.get("deleted"):
+        elif _from_filesystem(info) and not info.get("deleted"):
             act_badge = QLabel("OK", thumb_area)
             act_badge.setToolTip("Fichier toujours present sur le disque")
             act_badge.setGeometry(2, 80, 22, 14)
@@ -409,22 +412,28 @@ class _ThumbnailLoader(QThread):
         for idx, info in self._files:
             if self._stop:
                 break
-            device  = info.get("device", "")
-            offset  = info.get("offset", 0)
-            size_kb = info.get("size_kb", 0)
+            device = info.get("device", "")
             if not device:
                 continue
             try:
                 dev = device.strip()
                 if len(dev) == 2 and dev[1] == ":" and not dev.startswith("\\\\.\\"):
                     dev = f"\\\\.\\{dev[0].upper()}:"
-                max_bytes = min(size_kb * 1024, 2 * 1024 * 1024)   # plafond 2 Mo
+                ranges, expected = plan_reads(info)
+                max_bytes = min(expected, 2 * 1024 * 1024)   # plafond 2 Mo
                 if max_bytes < 64:
                     continue
                 fd = os.open(dev, os.O_RDONLY | getattr(os, "O_BINARY", 0))
                 try:
-                    os.lseek(fd, offset, os.SEEK_SET)
-                    data = os.read(fd, max_bytes)
+                    # Follow the data runs: a fragmented photo is not contiguous.
+                    parts: list[bytes] = []
+                    got = 0
+                    for chunk in iter_file_bytes(fd, ranges):
+                        parts.append(chunk)
+                        got += len(chunk)
+                        if got >= max_bytes:
+                            break
+                    data = b"".join(parts)[:max_bytes]
                 finally:
                     os.close(fd)
                 img = QImage()
@@ -437,6 +446,20 @@ class _ThumbnailLoader(QThread):
 # ═══════════════════════════════════════════════════════════════════════════════
 #  Worker d'extraction (QThread)
 # ═══════════════════════════════════════════════════════════════════════════════
+
+def _open_in_system(path: str) -> None:
+    """Open a file or folder with the system's default application."""
+    QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+
+
+def _from_filesystem(info: dict) -> bool:
+    """Whether the record comes from a filesystem (original name) and not carving."""
+    return bool(info.get("fs")) and str(info.get("source") or "") not in (
+        "",
+        "carver",
+        "native_carver",
+    )
+
 
 class _ExtractionWorker(QThread):
     progress = pyqtSignal(int, str)    # (n_done, current_name)
@@ -499,7 +522,9 @@ class _ExtractionWorker(QThread):
         return final_path
 
     def _extract(self, info: dict, progress_cb=None):
-        dest_path = os.path.join(self._dest, info.get("name", "recovered"))
+        rel_path = recovery_relpath(info)
+        dest_path = unique_path(os.path.join(self._dest, rel_path))
+        os.makedirs(os.path.dirname(dest_path) or self._dest, exist_ok=True)
 
         # Fichier simulé : pas de vraies données brutes disponibles
         if info.get("simulated"):
@@ -517,9 +542,6 @@ class _ExtractionWorker(QThread):
 
         # Fichier réel : extraction depuis le disque brut
         device  = info.get("device", "")
-        offset  = info.get("offset", 0)
-        size_kb = info.get("size_kb", 0)
-
         if not device:
             raise ValueError("Périphérique source inconnu")
 
@@ -529,62 +551,58 @@ class _ExtractionWorker(QThread):
         if len(logical_drive) == 2 and logical_drive[1] == ":" and not dev.startswith("\\\\.\\"):
             dev = f"\\\\.\\{dev[0].upper()}:"
 
-        raw_size = max(0, int(size_kb) * 1024)
+        # Filesystem files are read fragment by fragment (data_runs); carved
+        # files from their offset. Reads are sector-aligned for raw devices.
+        ranges, keep = plan_reads(info)
 
         # Streaming read + incremental SHA-256 — single disk pass, bounded RAM.
         sha = hashlib.sha256()
-        remaining = raw_size
         written = 0
         cancelled = False
         fd = os.open(dev, os.O_RDONLY | getattr(os, "O_BINARY", 0))
         try:
-            os.lseek(fd, offset, os.SEEK_SET)
             try:
                 with open(dest_path, "wb") as out:
-                    while remaining > 0:
+                    for chunk in iter_file_bytes(fd, ranges, self._CHUNK):
                         if self._stop.is_set():
                             cancelled = True
-                            break
-                        chunk = os.read(fd, min(self._CHUNK, remaining))
-                        if not chunk:
                             break
                         out.write(chunk)
                         sha.update(chunk)
                         written += len(chunk)
-                        remaining -= len(chunk)
-                        if progress_cb and raw_size:
-                            progress_cb(min(100, int(written * 100 / raw_size)))
+                        if progress_cb and keep:
+                            progress_cb(min(100, int(written * 100 / keep)))
             except OSError as exc:
                 reason = (
                     "Espace insuffisant sur le disque de destination"
                     if exc.errno == errno.ENOSPC
-                    else f"Erreur d'ecriture: {exc}"
+                    else f"Erreur de lecture/ecriture: {exc}"
                 )
-                self._mark_partial(info, dest_path, written, raw_size, reason)
+                self._mark_partial(info, dest_path, written, keep, reason)
                 raise
         finally:
             os.close(fd)
 
         info["sha256"]         = sha.hexdigest()
-        info["extracted_name"] = os.path.basename(dest_path)
+        info["extracted_name"] = os.path.relpath(dest_path, self._dest)
         info["extracted_size"] = written
-        info["expected_size"]  = raw_size
+        info["expected_size"]  = keep
         if cancelled:
-            self._mark_partial(info, dest_path, written, raw_size, "Extraction annulee")
+            self._mark_partial(info, dest_path, written, keep, "Extraction annulee")
             raise InterruptedError("cancelled")
-        if remaining > 0:
+        if written < keep:
             self._mark_partial(
                 info,
                 dest_path,
                 written,
-                raw_size,
+                keep,
                 "Source terminee avant la taille attendue",
             )
             _log.warning(
                 "Extraction partielle: %s (%d/%d bytes)",
                 info.get("name", "?"),
                 written,
-                raw_size,
+                keep,
             )
         elif progress_cb:
             progress_cb(100)
@@ -752,7 +770,7 @@ class _FileDetailPanel(QWidget):
             ("Offset",  f"0x{offset:X}" if offset else "-"),
             ("Mode",    "Simulation" if info.get("simulated") else "Réel"),
         ]
-        if info.get("source") == "mft":
+        if _from_filesystem(info):
             deleted = info.get("deleted", False)
             statut  = "Supprimé" if deleted else "Actif"
             rows.append(("Statut",  statut))
@@ -761,6 +779,10 @@ class _FileDetailPanel(QWidget):
             rows.append(("Chemin",  mft_path))
         if fs_name := info.get("fs"):
             rows.append(("Système", fs_name))
+        if part := info.get("partition"):
+            rows.append(("Partition", str(part)))
+        if modified := info.get("modified"):
+            rows.append(("Modifié", str(modified).replace("T", " ")))
         if (runs := info.get("data_runs")) and len(runs) > 1:
             rows.append(("Runs",    f"{len(runs)} fragments"))
 
@@ -974,6 +996,8 @@ class ResultsScreen(QWidget):
         self._grid.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
 
         scroll.setWidget(self._grid_widget)
+        # The viewport also shrinks when the detail panel opens.
+        scroll.viewport().installEventFilter(self)
 
         # ── Panneau de detail lateral ─────────────────────────────────────────
         self._detail_panel = _FileDetailPanel()
@@ -1283,7 +1307,28 @@ class ResultsScreen(QWidget):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         if self._all_files and self._grid_column_count() != self._last_grid_cols:
-            QTimer.singleShot(0, self._rebuild_grid)
+            QTimer.singleShot(0, self._reflow_grid)
+
+    def eventFilter(self, obj, event):
+        if (
+            event.type() == QEvent.Type.Resize
+            and obj is self._grid_scroll.viewport()
+            and self._thumbs
+            and self._grid_column_count() != self._last_grid_cols
+        ):
+            QTimer.singleShot(0, self._reflow_grid)
+        return super().eventFilter(obj, event)
+
+    def _reflow_grid(self) -> None:
+        """Re-place the thumbnails for the new width; keeps selection and pictures."""
+        cols = self._grid_column_count()
+        if cols == self._last_grid_cols or not self._thumbs:
+            return
+        self._last_grid_cols = cols
+        for thumb in self._thumbs:
+            self._grid.removeWidget(thumb)
+        for i, thumb in enumerate(self._thumbs):
+            self._grid.addWidget(thumb, i // cols, i % cols)
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -1355,7 +1400,7 @@ class ResultsScreen(QWidget):
             msg.addButton("Fermer", QMessageBox.ButtonRole.RejectRole)
             msg.exec()
             if msg.clickedButton() == open_btn:
-                os.startfile(path)
+                _open_in_system(path)
             return
 
         # ── Comptages par catégorie ──────────────────────────────────────────
@@ -1456,7 +1501,7 @@ class ResultsScreen(QWidget):
         msg.addButton("Fermer", QMessageBox.ButtonRole.RejectRole)
         msg.exec()
         if msg.clickedButton() == open_btn:
-            os.startfile(path)
+            _open_in_system(path)
 
     # ── Export DFXML (Digital Forensics XML) ──────────────────────────────────
 
@@ -1499,7 +1544,7 @@ class ResultsScreen(QWidget):
             msg.addButton("Fermer", QMessageBox.ButtonRole.RejectRole)
             msg.exec()
             if msg.clickedButton() == open_btn:
-                os.startfile(os.path.dirname(path))
+                _open_in_system(os.path.dirname(path))
             return
 
         # ── Namespaces ──────────────────────────────────────────────────────
@@ -1612,7 +1657,7 @@ class ResultsScreen(QWidget):
         msg.addButton("Fermer", QMessageBox.ButtonRole.RejectRole)
         msg.exec()
         if msg.clickedButton() == open_btn:
-            os.startfile(os.path.dirname(path))
+            _open_in_system(os.path.dirname(path))
 
     # ── Panneau de détail ─────────────────────────────────────────────────────
 
@@ -1762,7 +1807,7 @@ class ResultsScreen(QWidget):
             msg.addButton("Fermer", QMessageBox.ButtonRole.RejectRole)
             msg.exec()
             if msg.clickedButton() == open_btn:
-                os.startfile(dest)
+                _open_in_system(dest)
 
         self._ext_worker.progress.connect(_on_prog)
         self._ext_worker.file_progress.connect(_on_file_prog)

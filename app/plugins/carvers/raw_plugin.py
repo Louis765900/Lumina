@@ -10,14 +10,21 @@ These headers do not collide with generic TIFF (.tiff / .arw / .nef) so
 no MIME-level disambiguation is needed — the header match alone is
 conclusive.
 
-RAW files are always large (typically 8-50 MB). We can't reliably find an
-EOF marker inside a 4 KB window, so estimate_size returns the default with
-integrity 75 (MIME-confirmed, no footer found).
+Sizes are exact: ORF and RW2 are TIFF structures with their own magic and
+are walked like a TIFF; a RAF header lists the offset and length of its
+JPEG preview, CFA header and raw data. A header that does not hold up is
+rejected (the 4-byte magics otherwise match random data now and then).
 """
 
 from __future__ import annotations
 
-from app.plugins.carvers.base_plugin import BaseCarverPlugin
+import struct
+
+from app.plugins.carvers._source_view import ReadAt, SourceView
+from app.plugins.carvers.base_plugin import REJECT, BaseCarverPlugin, Measurement
+from app.plugins.carvers.tiff_plugin import RAW_MAGICS, walk_tiff
+
+_MAX_RAW = 1024 * 1024 * 1024
 
 # Minimum plausible RAW file (manufacturer thumbnails are at least 512 KB)
 _MIN_RAW_KB = 512
@@ -68,3 +75,40 @@ class RawPhotoPlugin(BaseCarverPlugin):
     ) -> tuple[int, int]:
         # RAW formats have no reliable in-buffer EOF marker.
         return self.default_size_kb, 75
+
+    def measure(
+        self,
+        data: bytes,
+        start: int,
+        footer: bytes | None,
+        read_at: ReadAt | None,
+        abs_offset: int,
+    ) -> Measurement | None:
+        view = SourceView(data, start, read_at, abs_offset)
+        ext = self.refine_extension(data, start)
+        if ext == ".raf":
+            size = _raf_size(view)
+        else:
+            walked = walk_tiff(view, RAW_MAGICS)
+            size = walked[0] if walked else None
+        if size is None:
+            return REJECT
+        if not view.get(size - 1, 1):
+            return Measurement(size, 60, claims=False, ext=ext)
+        return Measurement(size, 100, claims=True, ext=ext)
+
+
+def _raf_size(view: SourceView) -> int | None:
+    head = view.get(0, 108)
+    if len(head) < 108 or head[:16] != b"FUJIFILMCCD-RAW ":
+        return None
+    jpeg_off, jpeg_len, hdr_off, hdr_len, cfa_off, cfa_len = struct.unpack_from(">6I", head, 84)
+    if not jpeg_len or view.get(jpeg_off, 2) != b"\xff\xd8":
+        return None
+    end = 0
+    for off, length in ((jpeg_off, jpeg_len), (hdr_off, hdr_len), (cfa_off, cfa_len)):
+        if off + length > _MAX_RAW:
+            return None
+        if length:
+            end = max(end, off + length)
+    return end or None

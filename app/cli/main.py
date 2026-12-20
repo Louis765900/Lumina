@@ -36,8 +36,12 @@ _stop_event = threading.Event()
 
 def _setup_logging(verbose: bool, quiet: bool) -> None:
     level = logging.DEBUG if verbose else (logging.ERROR if quiet else logging.WARNING)
-    logging.basicConfig(stream=sys.stderr, level=level,
-                        format="%(levelname)s %(name)s: %(message)s")
+    # The lumina.* loggers set their own INFO level for lumina.log, so the
+    # level must sit on the console handler too, or they still print here.
+    handler = logging.StreamHandler(sys.stderr)
+    handler.setLevel(level)
+    handler.setFormatter(logging.Formatter("%(levelname)s %(name)s: %(message)s"))
+    logging.basicConfig(level=level, handlers=[handler])
 
 
 def _handle_sigint(signum: int, frame: Any) -> None:
@@ -48,20 +52,100 @@ def _handle_sigint(signum: int, frame: Any) -> None:
 
 def cmd_list_disks(args: argparse.Namespace) -> int:
     from app.core.disk_detector import DiskDetector
-    disks = DiskDetector.list_disks()
+    disks = DiskDetector.list_physical_disks() if getattr(args, "physical", False) else DiskDetector.list_disks()
     if args.format == "json":
         print(json.dumps(disks, indent=2))
     else:
         # Table
-        header = f"{'Device':<10} {'Name':<30} {'Size GB':>8} {'Model':<20}"
+        header = f"{'Device':<20} {'Name':<40} {'Size GB':>8} {'Model':<20}"
         print(header)
         print("-" * len(header))
         for d in disks:
             print(
-                f"{d.get('device', '?'):<10} {d.get('name', '?'):<30} "
+                f"{d.get('device', '?'):<20} {d.get('name', '?'):<40} "
                 f"{d.get('size_gb', 0):>8.1f} {d.get('model', '?'):<20}"
             )
     return 0
+
+
+# ── image ────────────────────────────────────────────────────────────────────
+
+def _fmt_bytes(n: float) -> str:
+    for unit in ("o", "Ko", "Mo", "Go", "To"):
+        if abs(n) < 1024 or unit == "To":
+            return f"{n:.1f} {unit}" if unit != "o" else f"{int(n)} o"
+        n /= 1024
+    return f"{n:.1f} To"
+
+
+def cmd_image(args: argparse.Namespace) -> int:
+    from app.core.imaging import (
+        DeviceStalledError,
+        DiskImager,
+        ImagingError,
+        ImagingProgress,
+        check_destination,
+    )
+    from app.core.platform import PLATFORM, device_size, to_raw_device
+
+    source = args.source
+    if PLATFORM == "win32" and len(source) == 2 and source[1] == ":":
+        source = to_raw_device(source)
+
+    size = device_size(source)
+    try:
+        check_destination(source, args.output, size, resume=not args.no_resume)
+    except ImagingError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
+
+    imager = DiskImager(
+        source,
+        args.output,
+        map_path=args.map,
+        block_size=args.block_size * 1024,
+        sector_size=args.sector_size,
+        retries=args.retries,
+        read_timeout_s=args.timeout,
+        resume=not args.no_resume,
+    )
+
+    def on_progress(p: ImagingProgress) -> None:
+        if args.quiet:
+            return
+        print(
+            f"\r[{p.phase:<5}] {p.percent:5.1f}%  sauvé {_fmt_bytes(p.rescued)}"
+            f"  illisible {_fmt_bytes(p.bad)}  erreurs {p.read_errors}"
+            f"  {_fmt_bytes(p.rate_bps)}/s   ",
+            end="", file=sys.stderr, flush=True,
+        )
+
+    try:
+        result = imager.run(progress_cb=on_progress, stop_flag=_stop_event.is_set)
+    except DeviceStalledError as exc:
+        print(f"\nError: {exc}\nDébranchez puis rebranchez le disque et relancez la même "
+              "commande : l'image reprendra où elle s'est arrêtée.", file=sys.stderr)
+        return 3
+    except (ImagingError, OSError) as exc:
+        print(f"\nError: {exc}", file=sys.stderr)
+        return 2
+
+    if not args.quiet:
+        print(file=sys.stderr)
+    summary = {
+        "completed": result.completed,
+        "stopped": result.stopped,
+        "size": result.size,
+        "rescued": result.rescued,
+        "bad": result.bad,
+        "read_errors": result.read_errors,
+        "elapsed_s": round(result.elapsed_s, 1),
+        "image": result.image_path,
+        "map": result.map_path,
+        "bad_ranges": result.bad_ranges[:1000],
+    }
+    print(json.dumps(summary, indent=2))
+    return 0 if result.completed else 1
 
 
 # ── info ─────────────────────────────────────────────────────────────────────
@@ -176,7 +260,7 @@ def _run_scan_sync(
     Run a synchronous (non-Qt) scan. Returns (files, was_interrupted).
     Uses FileCarver + fs_parser directly, bypassing ScanWorker/QThread.
     """
-    from app.core.dedup import _DedupIndex
+    from app.core.dedup import _DedupIndex, claimed_runs
     from app.core.file_carver import FileCarver
     from app.core.fs_parser import detect_fs
     from app.core.platform import PLATFORM, to_raw_device
@@ -237,9 +321,9 @@ def _run_scan_sync(
 
     try:
         parser = detect_fs(raw, fd)
-        if parser and scan_mode != "quick":
+        if parser:
             def _mft_found(fi: dict) -> None:
-                for start, length in fi.get("data_runs", []):
+                for start, length in claimed_runs(fi):
                     dedup.add(start, length)
                 _file_found(fi)
             parser.enumerate_files(
@@ -283,6 +367,7 @@ def _recover_files(
     files: list[dict], output_dir: str, compute_hash: bool, source: str
 ) -> list[dict]:
     """Extract files to output_dir. Returns list of successfully recovered file_infos."""
+    from app.core.extraction import iter_file_bytes, plan_reads, recovery_relpath, unique_path
     from app.core.platform import PLATFORM, to_raw_device
 
     os.makedirs(output_dir, exist_ok=True)
@@ -302,19 +387,23 @@ def _recover_files(
         for fi in files:
             if _stop_event.is_set():
                 break
-            offset = fi.get("offset", 0)
-            size = fi.get("size_kb", 0) * 1024
-            if not offset or not size:
+            ranges, keep = plan_reads(fi)
+            if not ranges or not keep:
                 continue
-            dest = os.path.join(output_dir, fi.get("name", f"recovered_{offset}"))
+            dest = unique_path(os.path.join(output_dir, recovery_relpath(fi)))
             try:
-                os.lseek(fd, offset, os.SEEK_SET)
-                data = os.read(fd, min(size, 500 * 1024 * 1024))
-                if compute_hash:
-                    h = hashlib.sha256(data).hexdigest()
-                    fi["sha256"] = h
+                os.makedirs(os.path.dirname(dest) or output_dir, exist_ok=True)
+                sha = hashlib.sha256()
+                written = 0
                 with open(dest, "wb") as out:
-                    out.write(data)
+                    for chunk in iter_file_bytes(fd, ranges):
+                        out.write(chunk)
+                        sha.update(chunk)
+                        written += len(chunk)
+                if compute_hash:
+                    fi["sha256"] = sha.hexdigest()
+                if written < keep:
+                    fi["partial"] = True
                 fi["extracted_name"] = dest
                 recovered.append(fi)
             except OSError as exc:
@@ -421,6 +510,25 @@ def build_parser() -> argparse.ArgumentParser:
     # list-disks
     pl = sub.add_parser("list-disks", help="List available disks")
     pl.add_argument("--format", choices=["json", "table"], default="table")
+    pl.add_argument("--physical", action="store_true",
+                    help="List whole physical disks (also those without a drive letter)")
+
+    # image
+    pim = sub.add_parser(
+        "image",
+        help="Copy a whole disk to an image file (ddrescue-style, resumable)",
+    )
+    pim.add_argument("source", help=r"Disk or volume (e.g. \\.\PhysicalDrive1, E:, /dev/sdb)")
+    pim.add_argument("output", help="Image file to create (e.g. maxtor.img)")
+    pim.add_argument("--map", help="Map file (default: <output>.map.json)")
+    pim.add_argument("--retries", type=int, default=1, help="Extra passes over bad sectors")
+    pim.add_argument("--block-size", type=int, default=1024, metavar="KB")
+    pim.add_argument("--sector-size", type=int, default=512)
+    pim.add_argument("--timeout", type=float, default=60.0, metavar="S",
+                     help="Give up when the disk does not answer for this long")
+    pim.add_argument("--no-resume", action="store_true",
+                     help="Start over even if a map file exists")
+    pim.add_argument("--quiet", "-q", action="store_true")
 
     # modules
     pm = sub.add_parser("modules", help="List optional Lumina modules")
@@ -455,6 +563,7 @@ def main() -> None:
     dispatch = {
         "scan": cmd_scan,
         "list-disks": cmd_list_disks,
+        "image": cmd_image,
         "modules": cmd_modules,
         "recover": cmd_recover,
         "info": cmd_info,

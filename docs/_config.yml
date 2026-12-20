@@ -1,0 +1,12 @@
+title: Lumina
+description: Récupération de données libre et gratuite — photos, vidéos et documents
+remote_theme: pages-themes/cayman@v0.2.0
+plugins:
+  - jekyll-remote-theme
+lang: fr
+show_downloads: false
+logo: assets/logo-128.png
+exclude:
+  - rc_screenshots
+  - CROSS_PLATFORM_AUDIT.md
+  - MODULES.md

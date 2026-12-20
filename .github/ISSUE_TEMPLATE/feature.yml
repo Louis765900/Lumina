@@ -1,0 +1,16 @@
+name: Proposer une idée
+description: Un format, un système de fichiers ou une fonction qui manque.
+labels: ["amélioration"]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: Le besoin
+      description: Qu'essayez-vous de récupérer ou de faire ?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: L'idée
+      description: Comment Lumina pourrait-il vous aider ? Un exemple de fichier ou un lien vers la spécification du format est le bienvenu.

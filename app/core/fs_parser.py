@@ -27,6 +27,34 @@ from datetime import UTC, datetime
 # ── Logger ────────────────────────────────────────────────────────────────────
 _log = logging.getLogger("lumina.recovery")
 
+# Raw devices are read in whole sectors.
+_SECTOR = 512
+
+
+def read_aligned(fd: int, offset: int, size: int) -> bytes:
+    """
+    Read *size* bytes at *offset*, widened to whole sectors and trimmed back.
+    A short result means the source ended.
+    """
+    if size <= 0 or offset < 0:
+        return b""
+    aligned = offset - (offset % _SECTOR)
+    length = -(-(offset + size - aligned) // _SECTOR) * _SECTOR
+    os.lseek(fd, aligned, os.SEEK_SET)
+    parts: list[bytes] = []
+    got = 0
+    while got < length:
+        chunk = os.read(fd, length - got)
+        if not chunk:
+            break
+        parts.append(chunk)
+        got += len(chunk)
+    skip = offset - aligned
+    return b"".join(parts)[skip : skip + size]
+
+
+_pread = read_aligned
+
 # ── NTFS constants ─────────────────────────────────────────────────────────────
 _MFT_ENTRY_SIZE = 1024
 # 100-ns ticks between Windows epoch (1601-01-01) and Unix epoch (1970-01-01)
@@ -222,9 +250,13 @@ class BaseFSParser(ABC):
 
     name: str = "UNKNOWN"
 
-    def __init__(self, raw_device: str, fd: int) -> None:
+    def __init__(self, raw_device: str, fd: int, base_offset: int = 0) -> None:
         self._device = raw_device
         self._fd = fd
+        # Byte offset of the volume inside the device. Every read is shifted
+        # by it, so a parser sees its volume as starting at 0 and the offsets
+        # it emits are volume-relative (VolumeSet makes them absolute).
+        self._base = max(0, int(base_offset))
 
     @abstractmethod
     def probe(self) -> bool:
@@ -238,6 +270,19 @@ class BaseFSParser(ABC):
         file_found_cb: Callable[[dict], None],
     ) -> int:
         """Emit filesystem-level file dicts via file_found_cb. Return the count."""
+
+    # ── Low-level I/O ─────────────────────────────────────────────────────────
+
+    def _read_raw(self, offset: int, size: int) -> bytes:
+        """
+        Read *size* bytes at volume-relative *offset*.
+
+        Windows raw devices (PhysicalDriveN, drive letters) refuse
+        reads that are not sector-aligned, so the request is widened to whole
+        512-byte sectors and the extra bytes are cut off. Partial reads are
+        retried until the source ends; a short result means end of source.
+        """
+        return _pread(self._fd, self._base + offset, size)
 
 
 # ── NTFSParser ─────────────────────────────────────────────────────────────────
@@ -256,9 +301,11 @@ class NTFSParser(BaseFSParser):
 
     name = "NTFS"
 
-    def __init__(self, raw_device: str, fd: int) -> None:
-        super().__init__(raw_device, fd)
-        self._is_physical = "PHYSICALDRIVE" in raw_device.upper()
+    def __init__(self, raw_device: str, fd: int, base_offset: int = 0) -> None:
+        super().__init__(raw_device, fd, base_offset)
+        # Whole-disk sources are split into partitions by detect_fs(); the
+        # internal MBR/GPT search only remains for direct callers.
+        self._is_physical = base_offset == 0 and "PHYSICALDRIVE" in raw_device.upper()
         self._boot: BootSector | None = None
 
     # ── BaseFSParser contract ─────────────────────────────────────────────────
@@ -376,7 +423,8 @@ class NTFSParser(BaseFSParser):
             if stop_flag():
                 _log.debug(
                     "[NTFSParser] Pass 2 cancelled by stop flag at entry %d/%d.",
-                    j, len(all_entries),
+                    j,
+                    len(all_entries),
                 )
                 break
 
@@ -391,7 +439,8 @@ class NTFSParser(BaseFSParser):
                     "name": entry.name,
                     "type": ftype,
                     "offset": offset,
-                    "size_kb": max(1, entry.size_bytes // 1024) if entry.size_bytes else 1,
+                    "size_kb": max(1, -(-entry.size_bytes // 1024)),
+                    "size_bytes": entry.size_bytes,
                     "device": self._device,
                     "integrity": integrity,
                     "mft_path": path,
@@ -492,7 +541,7 @@ class NTFSParser(BaseFSParser):
             return None
 
         if len(data) < 512 or data[3:11] != b"NTFS    ":
-            _log.warning(
+            _log.debug(
                 "[NTFSParser] Not NTFS at offset %d (OEM=%r).",
                 partition_offset,
                 data[3:11] if len(data) >= 11 else b"?",
@@ -665,21 +714,6 @@ class NTFSParser(BaseFSParser):
             resident_data=resident_data,
         )
 
-    # ── Low-level I/O ──────────────────────────────────────────────────────────
-
-    def _read_raw(self, offset: int, size: int) -> bytes:
-        """Seek + read with retry on partial reads (raw devices may short-read)."""
-        os.lseek(self._fd, offset, os.SEEK_SET)
-        buf = b""
-        remaining = size
-        while remaining > 0:
-            chunk = os.read(self._fd, remaining)
-            if not chunk:
-                break
-            buf += chunk
-            remaining -= len(chunk)
-        return buf
-
     @staticmethod
     def _runs_to_offset(runs: list[DataRun], boot: BootSector) -> int:
         """Convert first data run to an absolute byte offset on the device."""
@@ -716,51 +750,153 @@ def _apply_fixups(data: bytearray) -> bool:
     return ok
 
 
-# ── FAT32Parser ────────────────────────────────────────────────────────────────
+# ── FAT12 / FAT16 / FAT32 ──────────────────────────────────────────────────────
+
+# First bytes expected at the start of a file, by extension. Used to tell
+# whether the clusters of a deleted FAT entry still hold that file.
+_MAGIC_BY_EXT: dict[str, tuple[bytes, ...]] = {
+    "JPG": (b"\xff\xd8\xff",),
+    "JPEG": (b"\xff\xd8\xff",),
+    "JPE": (b"\xff\xd8\xff",),
+    "PNG": (b"\x89PNG",),
+    "GIF": (b"GIF8",),
+    "BMP": (b"BM",),
+    "TIF": (b"II*\x00", b"MM\x00*"),
+    "TIFF": (b"II*\x00", b"MM\x00*"),
+    "AVI": (b"RIFF",),
+    "WAV": (b"RIFF",),
+    "MPG": (b"\x00\x00\x01\xba", b"\x00\x00\x01\xb3"),
+    "MPEG": (b"\x00\x00\x01\xba", b"\x00\x00\x01\xb3"),
+    "VOB": (b"\x00\x00\x01\xba",),
+    "WMV": (b"\x30\x26\xb2\x75",),
+    "WMA": (b"\x30\x26\xb2\x75",),
+    "ASF": (b"\x30\x26\xb2\x75",),
+    "PDF": (b"%PDF",),
+    "ZIP": (b"PK\x03\x04",),
+    "DOCX": (b"PK\x03\x04",),
+    "XLSX": (b"PK\x03\x04",),
+    "PPTX": (b"PK\x03\x04",),
+    "DOC": (b"\xd0\xcf\x11\xe0",),
+    "XLS": (b"\xd0\xcf\x11\xe0",),
+    "PPT": (b"\xd0\xcf\x11\xe0",),
+    "MP3": (b"ID3", b"\xff\xfb", b"\xff\xf3", b"\xff\xf2", b"\xff\xfa"),
+}
+# ISO-BMFF / QuickTime: a box size, then one of these box types.
+_BMFF_EXTS = frozenset({"MP4", "MOV", "M4V", "M4A", "3GP", "3G2", "QT"})
+_BMFF_BOXES = (b"ftyp", b"moov", b"mdat", b"wide", b"free", b"skip", b"pnot")
+
+
+def _magic_matches(ftype: str, head: bytes) -> bool | None:
+    """True/False when *ftype* has a known header, None when it has none."""
+    if ftype in _BMFF_EXTS:
+        return head[4:8] in _BMFF_BOXES
+    magics = _MAGIC_BY_EXT.get(ftype)
+    if magics is None:
+        return None
+    return any(head.startswith(m) for m in magics)
+
+
+def _lfn_checksum(short_name: bytes) -> int:
+    """Checksum of an 11-byte 8.3 name, as stored in its long-name entries."""
+    total = 0
+    for byte in short_name:
+        total = (((total & 1) << 7) + (total >> 1) + byte) & 0xFF
+    return total
+
+
+_UNSAFE_NAME_CHARS = frozenset('/\\:*?"<>|')
+
+
+def _safe_name(name: str) -> str:
+    """A file name that cannot leave the destination folder or break a path."""
+    cleaned = "".join(
+        "_" if ch in _UNSAFE_NAME_CHARS or ord(ch) < 0x20 else ch for ch in name
+    ).strip()
+    if cleaned in ("", ".", ".."):
+        return ""
+    return cleaned
+
+
+def _fat_datetime(date: int, time: int) -> str | None:
+    """ISO timestamp from a FAT date/time pair, or None when unset/invalid."""
+    if date == 0:
+        return None
+    year = 1980 + (date >> 9)
+    month = (date >> 5) & 0x0F
+    day = date & 0x1F
+    hour = time >> 11
+    minute = (time >> 5) & 0x3F
+    second = (time & 0x1F) * 2
+    try:
+        return datetime(year, month, day, hour, minute, min(second, 59)).isoformat()
+    except ValueError:
+        return None
 
 
 class FAT32Parser(BaseFSParser):
     """
-    Reads a raw device (fd already opened by ScanWorker) and enumerates ALL
-    files (active and deleted) found in the FAT32 directory tree.
+    Enumerates ALL files (active and deleted) of a FAT volume.
 
-    Layout references:
-      - Boot sector BPB at offset 0 of the FAT32 volume.
-      - FAT at fat_start (reserved sectors * bytes_per_sector).
-      - Data region starts at data_start.
-      - Root directory starts at root_cluster (BPB[0x2C]).
-      - Each 32-byte directory entry follows Microsoft FAT32 specification.
+    This class handles FAT32; FAT16Parser reuses it for FAT12/FAT16. Layout:
+      - Boot sector BPB at offset 0 of the volume.
+      - FAT at reserved_sectors * bytes_per_sector.
+      - FAT12/16 only: fixed root directory right after the FATs.
+      - Data region (cluster 2 onwards) after that.
+
+    Recovery rules:
+      - Active files follow their cluster chain (fragmented files come out
+        whole).
+      - Deleted files have a zeroed chain: their clusters are assumed
+        contiguous, which is how FAT allocates on a disk that is not full.
+        The first cluster is checked: still free in the FAT, and holding the
+        header the extension promises. If the high 16 bits of the start
+        cluster were cleared on deletion, the other candidates are tried.
+      - Long names are only attached when their checksum matches the short
+        entry, so leftovers of older names never rename a file.
     """
 
     name = "FAT32"
+    _SOURCE = "fat32"
 
     # Directory entry attribute flags
     _ATTR_LFN = 0x0F
     _ATTR_DIR = 0x10
+    _ATTR_VOLUME = 0x08
     _ATTR_ARCHIVE = 0x20
 
     # Special first-byte values
     _ENTRY_DELETED = 0xE5
     _ENTRY_END = 0x00
+    _ENTRY_KANJI_E5 = 0x05
 
-    def __init__(self, raw_device: str, fd: int) -> None:
-        super().__init__(raw_device, fd)
+    _FAT_WINDOW = 64 * 1024
+    _FAT_CACHE_MAX = 512  # windows kept (32 MiB)
+    _DELETED_DIR_MAX_CLUSTERS = 256
+    _FREE_CHECK_MAX_CLUSTERS = 4096
+
+    def __init__(self, raw_device: str, fd: int, base_offset: int = 0) -> None:
+        super().__init__(raw_device, fd, base_offset)
         # Parsed BPB fields (set by probe())
         self._bytes_per_sector: int = 0
         self._cluster_size: int = 0
         self._fat_start: int = 0
         self._data_start: int = 0
         self._root_cluster: int = 0
+        self._root_dir_start: int = 0
+        self._root_dir_size: int = 0
+        self._fat_bits: int = 32
+        self._max_cluster: int = 0x0FFF_FFF6
+        self._fat_cache: dict[int, bytes] = {}
         self._ready: bool = False
 
     # ── BaseFSParser contract ─────────────────────────────────────────────────
 
     def probe(self) -> bool:
-        """Return True iff the volume at fd contains a FAT32 filesystem."""
+        """Return True iff the volume at fd contains this FAT variant."""
         try:
             return self._parse_bpb()
         except Exception as exc:
-            _log.debug("[FAT32Parser] probe() raised %s — silent fallback.", exc)
+            _log.debug("[%s] probe() raised %s — silent fallback.", type(self).__name__, exc)
             return False
 
     def enumerate_files(
@@ -771,107 +907,239 @@ class FAT32Parser(BaseFSParser):
     ) -> int:
         if not self._ready and not self.probe():
             return 0
-        visited: set[int] = set()
         count = self._walk_dir(
             cluster=self._root_cluster,
             path_prefix="/",
             stop_flag=stop_flag,
             file_found_cb=file_found_cb,
-            visited=visited,
+            visited=set(),
+            progress_cb=progress_cb,
         )
         progress_cb(100)
-        _log.info("[FAT32Parser] FAT32 enumeration complete: %d files found.", count)
+        _log.info("[%s] enumeration complete: %d files found.", self.name, count)
         return count
 
     # ── BPB parsing ───────────────────────────────────────────────────────────
+
+    def _read_bpb_fields(self) -> dict | None:
+        """Common BPB fields, or None when they cannot describe a FAT volume."""
+        data = self._read_raw(0, 512)
+        if len(data) < 90:
+            return None
+        bps = struct.unpack_from("<H", data, 0x0B)[0]
+        spc = data[0x0D]
+        fields = {
+            "data": data,
+            "bps": bps,
+            "spc": spc,
+            "reserved": struct.unpack_from("<H", data, 0x0E)[0],
+            "num_fats": data[0x10],
+            "root_entries": struct.unpack_from("<H", data, 0x11)[0],
+            "total16": struct.unpack_from("<H", data, 0x13)[0],
+            "fatsz16": struct.unpack_from("<H", data, 0x16)[0],
+            "total32": struct.unpack_from("<I", data, 0x20)[0],
+            "fatsz32": struct.unpack_from("<I", data, 0x24)[0],
+        }
+        if bps == 0 or spc == 0 or fields["num_fats"] == 0:
+            _log.debug(
+                "[%s] Invalid BPB fields (BPS=%d SPC=%d FATs=%d).",
+                type(self).__name__,
+                bps,
+                spc,
+                fields["num_fats"],
+            )
+            return None
+        return fields
 
     def _parse_bpb(self) -> bool:
         """
         Read and validate the FAT32 BPB.  Populates instance fields.
         Returns False if the boot sector is absent or not FAT32.
         """
-        data = self._read_raw(0, 512)
-        if len(data) < 90:
+        f = self._read_bpb_fields()
+        if f is None:
             return False
-
+        data = f["data"]
         # Filesystem type string is at bytes 82-89 ("FAT32   ")
-        fs_type = data[0x52:0x5A]
-        if fs_type != b"FAT32   ":
-            _log.debug("[FAT32Parser] Not FAT32 (type string=%r).", fs_type)
+        if data[0x52:0x5A] != b"FAT32   ":
+            _log.debug("[FAT32Parser] Not FAT32 (type string=%r).", data[0x52:0x5A])
             return False
-
-        bps = struct.unpack_from("<H", data, 0x0B)[0]  # bytes per sector
-        spc = data[0x0D]  # sectors per cluster
-        reserved = struct.unpack_from("<H", data, 0x0E)[0]
-        num_fats = data[0x10]
-        spf32 = struct.unpack_from("<I", data, 0x24)[0]  # sectors per FAT (FAT32)
-        root_clus = struct.unpack_from("<I", data, 0x2C)[0]
-
-        if bps == 0 or spc == 0 or num_fats == 0 or spf32 == 0:
-            _log.debug(
-                "[FAT32Parser] Invalid BPB fields (BPS=%d SPC=%d FATs=%d SPF=%d).",
-                bps,
-                spc,
-                num_fats,
-                spf32,
-            )
+        if f["fatsz32"] == 0:
             return False
-
+        bps = f["bps"]
+        fat_size = f["fatsz32"]
         self._bytes_per_sector = bps
-        self._cluster_size = bps * spc
-        self._fat_start = reserved * bps
-        self._data_start = (reserved + num_fats * spf32) * bps
-        self._root_cluster = root_clus
+        self._cluster_size = bps * f["spc"]
+        self._fat_start = f["reserved"] * bps
+        self._data_start = (f["reserved"] + f["num_fats"] * fat_size) * bps
+        self._root_cluster = struct.unpack_from("<I", data, 0x2C)[0]
+        self._root_dir_start = 0
+        self._root_dir_size = 0
+        self._fat_bits = 32
+        self._set_max_cluster(f, fat_size, root_dir_sectors=0)
+        self._fat_cache.clear()
         self._ready = True
-
         _log.info(
-            "[FAT32Parser] BPB OK — BPS=%d, SPC=%d, cluster=%d B, "
-            "FAT@%d, data@%d, root_cluster=%d.",
+            "[FAT32Parser] BPB OK — BPS=%d, cluster=%d B, FAT@%d, data@%d, "
+            "root_cluster=%d, base=%d.",
             bps,
-            spc,
             self._cluster_size,
             self._fat_start,
             self._data_start,
-            root_clus,
+            self._root_cluster,
+            self._base,
         )
         return True
+
+    def _set_max_cluster(self, f: dict, fat_size: int, root_dir_sectors: int) -> None:
+        """Highest valid cluster: from the sector count, else from the FAT size."""
+        entries_in_fat = fat_size * f["bps"] * 8 // self._fat_bits
+        limit = entries_in_fat - 1
+        total = f["total16"] or f["total32"]
+        if total:
+            data_sectors = total - (f["reserved"] + f["num_fats"] * fat_size + root_dir_sectors)
+            if data_sectors > 0:
+                limit = min(limit, data_sectors // f["spc"] + 1)
+        self._max_cluster = max(2, limit)
 
     # ── Cluster chain helpers ─────────────────────────────────────────────────
 
     def _cluster_offset(self, cluster: int) -> int:
-        """Absolute byte offset of the first byte of *cluster* on the device."""
+        """Volume-relative byte offset of the first byte of *cluster*."""
         return self._data_start + (cluster - 2) * self._cluster_size
+
+    def _eoc_min(self) -> int:
+        return {12: 0xFF8, 16: 0xFFF8}.get(self._fat_bits, 0x0FFF_FFF8)
+
+    def _fat_bytes(self, offset: int, size: int) -> bytes:
+        """Bytes of the first FAT, served from cached 64 KiB windows."""
+        out = b""
+        while size > 0:
+            win = offset // self._FAT_WINDOW
+            block = self._fat_cache.get(win)
+            if block is None:
+                if len(self._fat_cache) >= self._FAT_CACHE_MAX:
+                    self._fat_cache.clear()
+                block = self._read_raw(self._fat_start + win * self._FAT_WINDOW, self._FAT_WINDOW)
+                self._fat_cache[win] = block
+            rel = offset - win * self._FAT_WINDOW
+            piece = block[rel : rel + size]
+            if not piece:
+                break
+            out += piece
+            offset += len(piece)
+            size -= len(piece)
+        return out
+
+    def _fat_entry(self, cluster: int) -> int | None:
+        """Raw FAT value for *cluster*, or None when it cannot be read."""
+        if cluster < 0 or cluster > self._max_cluster + 1:
+            return None
+        try:
+            if self._fat_bits == 32:
+                raw = self._fat_bytes(cluster * 4, 4)
+                return struct.unpack("<I", raw)[0] & 0x0FFF_FFFF if len(raw) == 4 else None
+            if self._fat_bits == 16:
+                raw = self._fat_bytes(cluster * 2, 2)
+                return struct.unpack("<H", raw)[0] if len(raw) == 2 else None
+            raw = self._fat_bytes(cluster + cluster // 2, 2)
+            if len(raw) < 2:
+                return None
+            val = int(struct.unpack("<H", raw)[0])
+            return val >> 4 if cluster & 1 else val & 0x0FFF
+        except OSError:
+            return None
 
     def _next_cluster(self, cluster: int) -> int:
         """
-        Follow one FAT32 chain link.
-        Returns the next cluster number, or 0x0FFF_FFFF (EOC sentinel) on any
-        error or when the chain ends.
+        Follow one chain link. Returns the next cluster number, or the
+        end-of-chain value on any error or when the chain ends.
         """
-        _eoc = 0x0FFF_FFFF
-        try:
-            fat_off = self._fat_start + cluster * 4
-            raw = self._read_raw(fat_off, 4)
-            if len(raw) < 4:
-                return _eoc
-            val = struct.unpack_from("<I", raw, 0)[0] & 0x0FFF_FFFF
-            return int(val)
-        except OSError:
-            return _eoc
+        val = self._fat_entry(cluster)
+        return 0x0FFF_FFFF if val is None else int(val)
 
-    def _collect_chain(self, start_cluster: int) -> list[int]:
-        """Return the ordered list of clusters in a chain (cycle-safe, max 65536)."""
-        _eoc_min = 0x0FFF_FFF8
+    def _is_free(self, cluster: int) -> bool:
+        return self._fat_entry(cluster) == 0
+
+    def _collect_chain(self, start_cluster: int, max_len: int | None = None) -> list[int]:
+        """Ordered clusters of a chain (cycle-safe, bounded by the volume size)."""
+        eoc_min = self._eoc_min()
+        limit = self._max_cluster if max_len is None else max_len
         chain: list[int] = []
         seen: set[int] = set()
         cur = start_cluster
-        while cur >= 2 and cur < _eoc_min and cur not in seen:
+        while 2 <= cur <= self._max_cluster and cur < eoc_min and cur not in seen:
             seen.add(cur)
             chain.append(cur)
-            cur = self._next_cluster(cur)
-            if len(chain) > 65_536:  # safety cap for enormous chains
+            if len(chain) >= limit:
                 break
+            cur = self._next_cluster(cur)
         return chain
+
+    def _clusters_to_runs(self, clusters: list[int], size: int) -> list[tuple[int, int]]:
+        """Coalesce clusters into (offset, length) runs covering *size* bytes."""
+        runs: list[tuple[int, int]] = []
+        left = size
+        for clus in clusters:
+            if left <= 0:
+                break
+            take = min(self._cluster_size, left)
+            off = self._cluster_offset(clus)
+            if runs and runs[-1][0] + runs[-1][1] == off and runs[-1][1] % self._cluster_size == 0:
+                runs[-1] = (runs[-1][0], runs[-1][1] + take)
+            else:
+                runs.append((off, take))
+            left -= take
+        return runs
+
+    # ── Directory reading ─────────────────────────────────────────────────────
+
+    def _dir_blocks(self, cluster: int, deleted: bool) -> list[bytes]:
+        """Raw bytes of a directory, cluster by cluster."""
+        if cluster == 0 and self._root_dir_size:
+            # FAT12/16 root directory: fixed region before the data area.
+            return [self._read_raw(self._root_dir_start, self._root_dir_size)]
+        # The chain of a deleted directory is gone: walk contiguous free
+        # clusters as long as the previous one was full of entries.
+        clusters = [cluster] if deleted else self._collect_chain(cluster)
+        blocks: list[bytes] = []
+        idx = 0
+        while idx < len(clusters):
+            clus = clusters[idx]
+            try:
+                raw = self._read_raw(self._cluster_offset(clus), self._cluster_size)
+            except OSError as exc:
+                _log.debug("[%s] Cluster %d read error: %s", self.name, clus, exc)
+                raw = b""
+            blocks.append(raw)
+            idx += 1
+            if (
+                deleted
+                and idx == len(clusters)
+                and len(clusters) < self._DELETED_DIR_MAX_CLUSTERS
+                and raw
+                and not self._has_end_marker(raw)
+                and self._is_free(clus + 1)
+            ):
+                clusters.append(clus + 1)
+        return blocks
+
+    @staticmethod
+    def _has_end_marker(raw: bytes) -> bool:
+        return any(raw[i] == 0 for i in range(0, len(raw) - 31, 32))
+
+    def _looks_like_dir(self, cluster: int) -> bool:
+        """A directory's first cluster starts with its '.' and '..' entries."""
+        try:
+            head = self._read_raw(self._cluster_offset(cluster), 64)
+        except OSError:
+            return False
+        return (
+            len(head) == 64
+            and head[0:11] == b".          "
+            and head[32:43] == b"..         "
+            and bool(head[11] & self._ATTR_DIR)
+        )
 
     # ── Directory walker ──────────────────────────────────────────────────────
 
@@ -882,153 +1150,314 @@ class FAT32Parser(BaseFSParser):
         stop_flag: Callable[[], bool],
         file_found_cb: Callable[[dict], None],
         visited: set[int],
+        progress_cb: Callable[[int], None] | None = None,
     ) -> int:
         """
-        Recursively enumerate all 32-byte directory entries in the cluster chain
-        rooted at *cluster*.  Emits both active and deleted files via
-        *file_found_cb*.  Returns the number of file entries emitted (dirs not
-        counted).
+        Enumerate the directory tree rooted at *cluster* (0 = FAT12/16 root).
+        Emits active and deleted files via *file_found_cb*. Returns the number
+        of files emitted (directories are not counted).
         """
-        if cluster in visited or cluster < 2:
-            return 0
-        visited.add(cluster)
-
-        chain = self._collect_chain(cluster)
-        lfn_fragments: list[tuple[int, str]] = []  # (seq, chars)
-        subdirs: list[tuple[int, str]] = []  # (cluster, path)
         count = 0
-
-        for clus in chain:
-            if stop_flag():
-                return count
-            offset = self._cluster_offset(clus)
-            try:
-                raw = self._read_raw(offset, self._cluster_size)
-            except OSError as exc:
-                _log.debug("[FAT32Parser] Cluster %d read error: %s", clus, exc)
-                continue
-
-            num_entries = len(raw) // 32
-            for i in range(num_entries):
-                if stop_flag():
-                    return count
-                entry = raw[i * 32 : (i + 1) * 32]
-                if len(entry) < 32:
-                    break
-
-                first_byte = entry[0]
-                attr = entry[0x0B]
-
-                # End-of-directory marker
-                if first_byte == self._ENTRY_END:
-                    break
-
-                # LFN entry — accumulate fragments
-                if attr == self._ATTR_LFN:
-                    seq_raw = entry[0x00] & 0x1F  # mask off the "last" flag (0x40)
-                    chars = (
-                        entry[0x01:0x0B]  # chars 1-5
-                        + entry[0x0E:0x1A]  # chars 6-11
-                        + entry[0x1C:0x1E]  # chars 12-13
-                    )
-                    try:
-                        text = chars.decode("utf-16-le", errors="replace").rstrip("\x00￿")
-                    except Exception:
-                        text = ""
-                    lfn_fragments.append((seq_raw, text))
-                    continue
-
-                # Skip volume-label entries (attr 0x08)
-                if attr & 0x08 and not (attr & self._ATTR_DIR):
-                    lfn_fragments = []
-                    continue
-
-                is_deleted = first_byte == self._ENTRY_DELETED
-
-                # Resolve name (prefer LFN if available)
-                if lfn_fragments:
-                    # LFN fragments arrive in reverse order (highest seq first)
-                    lfn_fragments.sort(key=lambda x: x[0])
-                    long_name = "".join(text for _, text in lfn_fragments)
-                    name = long_name if long_name.strip() else None
-                    lfn_fragments = []
-                else:
-                    name = None
-
-                if name is None:
-                    # Fall back to 8.3 short name
-                    raw_stem = entry[0x00:0x08]
-                    raw_ext = entry[0x08:0x0B]
-                    # Fix deleted-entry first byte
-                    if is_deleted and raw_stem[0:1] == b"\xe5":
-                        raw_stem = b"_" + raw_stem[1:]
-                    stem = raw_stem.rstrip(b" ").decode("latin-1", errors="replace")
-                    ext3 = raw_ext.rstrip(b" ").decode("latin-1", errors="replace")
-                    name = (stem + "." + ext3) if ext3 else stem
-
-                name = name.strip()
-                if not name or name in (".", ".."):
-                    continue
-
-                # Starting cluster (high 16 in 0x14, low 16 in 0x1A)
-                hi = struct.unpack_from("<H", entry, 0x14)[0]
-                lo = struct.unpack_from("<H", entry, 0x1A)[0]
-                start_cluster = (hi << 16) | lo
-
-                # Directory — recurse later (avoid deep recursion in large trees)
-                if attr & self._ATTR_DIR:
-                    child_path = path_prefix.rstrip("/") + "/" + name
-                    if start_cluster >= 2 and start_cluster not in visited:
-                        subdirs.append((start_cluster, child_path + "/"))
-                    continue
-
-                # Regular file (active or deleted)
-                file_size = struct.unpack_from("<I", entry, 0x1C)[0]
-                byte_offset = self._cluster_offset(start_cluster) if start_cluster >= 2 else 0
-
-                dot = name.rfind(".")
-                ftype = name[dot + 1 :].upper() if 0 < dot < len(name) - 1 else "UNKNOWN"
-
-                mft_path = path_prefix + name
-                integrity = 70 if is_deleted else 85
-
-                file_info: dict = {
-                    "name": name,
-                    "type": ftype,
-                    "offset": byte_offset,
-                    "size_kb": max(1, file_size // 1024),
-                    "device": self._device,
-                    "integrity": integrity,
-                    "mft_path": mft_path,
-                    "source": "fat32",
-                    "fs": "FAT32",
-                    "data_runs": [(byte_offset, file_size)] if byte_offset > 0 else [],
-                }
-                file_found_cb(file_info)
-                count += 1
-
-        # Recurse into subdirectories
-        for sub_cluster, sub_path in subdirs:
+        done = 0
+        last_pct = 0
+        # (cluster, path, entry deleted: chain gone, inside a deleted folder)
+        stack: list[tuple[int, str, bool, bool]] = [(cluster, path_prefix, False, False)]
+        while stack:
             if stop_flag():
                 break
-            count += self._walk_dir(sub_cluster, sub_path, stop_flag, file_found_cb, visited)
-
+            clus, prefix, deleted, in_deleted = stack.pop()
+            is_fixed_root = clus == 0 and bool(self._root_dir_size)
+            if not is_fixed_root:
+                if clus < 2 or clus > self._max_cluster or clus in visited:
+                    continue
+                visited.add(clus)
+            blocks = self._dir_blocks(clus, deleted)
+            count += self._parse_entries(
+                blocks, prefix, stop_flag, file_found_cb, stack, visited, deleted or in_deleted
+            )
+            done += 1
+            if progress_cb is not None:
+                pct = min(99, done * 100 // (done + len(stack) + 1))
+                if pct > last_pct:
+                    last_pct = pct
+                    progress_cb(pct)
         return count
 
-    # ── Low-level I/O (same contract as NTFSParser._read_raw) ─────────────────
-
-    def _read_raw(self, offset: int, size: int) -> bytes:
-        """Seek + read with retry on partial reads (raw devices may short-read)."""
-        os.lseek(self._fd, offset, os.SEEK_SET)
-        buf = b""
-        remaining = size
-        while remaining > 0:
-            chunk = os.read(self._fd, remaining)
-            if not chunk:
+    def _parse_entries(
+        self,
+        blocks: list[bytes],
+        path_prefix: str,
+        stop_flag: Callable[[], bool],
+        file_found_cb: Callable[[dict], None],
+        stack: list[tuple[int, str, bool, bool]],
+        visited: set[int],
+        in_deleted: bool = False,
+    ) -> int:
+        count = 0
+        lfn: list[tuple[int, int, str]] = []  # (ordinal, checksum, text) in disk order
+        subdirs: list[tuple[int, str, bool, bool]] = []
+        ended = False
+        for raw in blocks:
+            if ended:
                 break
-            buf += chunk
-            remaining -= len(chunk)
-        return buf
+            for i in range(0, len(raw) - 31, 32):
+                if stop_flag():
+                    return count
+                entry = raw[i : i + 32]
+                first = entry[0]
+                attr = entry[0x0B]
+
+                if first == self._ENTRY_END:
+                    ended = True
+                    break
+
+                if attr == self._ATTR_LFN:
+                    chars = entry[0x01:0x0B] + entry[0x0E:0x1A] + entry[0x1C:0x20]
+                    text = chars.decode("utf-16-le", errors="replace")
+                    end = text.find("\x00")
+                    if end >= 0:
+                        text = text[:end]
+                    lfn.append((first, entry[0x0D], text.rstrip("\uffff")))
+                    continue
+
+                fragments, lfn = lfn, []
+                if attr & self._ATTR_VOLUME and not attr & self._ATTR_DIR:
+                    continue
+                if entry[0:1] == b"." and attr & self._ATTR_DIR:
+                    continue  # "." and ".."
+
+                is_deleted = first == self._ENTRY_DELETED
+                short = bytearray(entry[0:11])
+                if first == self._ENTRY_KANJI_E5:
+                    short[0] = 0xE5
+                name = self._resolve_name(short, fragments, is_deleted, entry[0x0C])
+                if not name:
+                    continue
+
+                hi = struct.unpack_from("<H", entry, 0x14)[0]
+                lo = struct.unpack_from("<H", entry, 0x1A)[0]
+                start_cluster = ((hi << 16) | lo) if self._fat_bits == 32 else lo
+
+                if attr & self._ATTR_DIR:
+                    if 2 <= start_cluster <= self._max_cluster and start_cluster not in visited:
+                        if is_deleted and not (
+                            self._is_free(start_cluster) and self._looks_like_dir(start_cluster)
+                        ):
+                            continue  # reused since: walking it would invent files
+                        child = path_prefix.rstrip("/") + "/" + name + "/"
+                        subdirs.append((start_cluster, child, is_deleted, in_deleted))
+                    continue
+
+                info = self._file_info(entry, name, path_prefix, start_cluster, hi, is_deleted)
+                if info is not None:
+                    if in_deleted:
+                        info["deleted"] = True  # its folder is gone, so is the file
+                    file_found_cb(info)
+                    count += 1
+
+        # Visit subdirectories in disk order.
+        stack.extend(reversed(subdirs))
+        return count
+
+    def _resolve_name(
+        self,
+        short: bytearray,
+        fragments: list[tuple[int, int, str]],
+        is_deleted: bool,
+        case_flags: int = 0,
+    ) -> str:
+        """Long name when its checksum matches the 8.3 entry, else the 8.3 name."""
+        long_name = ""
+        if fragments:
+            checksums = {c for _, c, _ in fragments}
+            if len(checksums) == 1:
+                checksum = checksums.pop()
+                text = "".join(t for _, _, t in reversed(fragments))
+                if is_deleted:
+                    # The first byte was overwritten by 0xE5. Exactly one byte
+                    # value makes the checksum match; the long name is kept
+                    # only if that byte is the short form of its first letter.
+                    byte = next(
+                        b
+                        for b in range(256)
+                        if _lfn_checksum(bytes([b]) + bytes(short[1:])) == checksum
+                    )
+                    if self._short_first_char_fits(byte, text):
+                        short[0] = byte
+                        long_name = text
+                elif _lfn_checksum(bytes(short)) == checksum:
+                    long_name = text
+        if long_name.strip():
+            return _safe_name(long_name)
+
+        stem_raw = bytes(short[0:8])
+        if is_deleted and stem_raw[0:1] == b"\xe5":
+            stem_raw = b"_" + stem_raw[1:]
+        stem = stem_raw.rstrip(b" ").decode("cp850", errors="replace")
+        ext3 = bytes(short[8:11]).rstrip(b" ").decode("cp850", errors="replace")
+        # Windows NT keeps all-lowercase 8.3 names as flags instead of an LFN.
+        if case_flags & 0x08:
+            stem = stem.lower()
+        if case_flags & 0x10:
+            ext3 = ext3.lower()
+        return _safe_name((stem + "." + ext3) if ext3 else stem)
+
+    @staticmethod
+    def _short_first_char_fits(byte: int, long_name: str) -> bool:
+        """Whether *byte* can start the 8.3 alias Windows made for *long_name*."""
+        if byte == ord("_"):
+            return True  # characters invalid in 8.3 names become "_"
+        letters = long_name.lstrip(" .")
+        if not letters:
+            return False
+        expect = letters[0].upper()
+        return any(bytes([byte]).decode(cp) == expect for cp in ("cp850", "cp437"))
+
+    # ── File records ──────────────────────────────────────────────────────────
+
+    def _file_info(
+        self,
+        entry: bytes,
+        name: str,
+        path_prefix: str,
+        start_cluster: int,
+        hi: int,
+        is_deleted: bool,
+    ) -> dict | None:
+        file_size = struct.unpack_from("<I", entry, 0x1C)[0]
+        if file_size == 0 or not 2 <= start_cluster <= self._max_cluster:
+            return None  # nothing to recover
+
+        dot = name.rfind(".")
+        ftype = name[dot + 1 :].upper() if 0 < dot < len(name) - 1 else "UNKNOWN"
+        needed = -(-file_size // self._cluster_size)
+
+        if is_deleted:
+            start_cluster, integrity = self._locate_deleted(start_cluster, hi, ftype, needed)
+            last = min(self._max_cluster, start_cluster + needed - 1)
+            clusters = list(range(start_cluster, last + 1))
+        else:
+            clusters = self._collect_chain(start_cluster, max_len=needed)
+            integrity = 85
+            if len(clusters) < needed:
+                # Broken chain: assume the rest follows contiguously.
+                nxt = (clusters[-1] if clusters else start_cluster - 1) + 1
+                last = min(self._max_cluster, nxt + needed - len(clusters) - 1)
+                clusters += list(range(nxt, last + 1))
+                integrity = 60
+
+        runs = self._clusters_to_runs(clusters, file_size)
+        if not runs:
+            return None
+
+        info: dict = {
+            "name": name,
+            "type": ftype,
+            "offset": runs[0][0],
+            "size_kb": max(1, -(-file_size // 1024)),
+            "size_bytes": file_size,
+            "device": self._device,
+            "integrity": integrity,
+            "mft_path": path_prefix + name,
+            "source": self._SOURCE,
+            "fs": self.name,
+            "data_runs": runs,
+        }
+        if is_deleted:
+            info["deleted"] = True
+        modified = _fat_datetime(
+            struct.unpack_from("<H", entry, 0x18)[0], struct.unpack_from("<H", entry, 0x16)[0]
+        )
+        if modified:
+            info["modified"] = modified
+        return info
+
+    def _head(self, cluster: int) -> bytes:
+        try:
+            return self._read_raw(self._cluster_offset(cluster), 16)
+        except OSError:
+            return b""
+
+    def _locate_deleted(
+        self, start_cluster: int, hi: int, ftype: str, needed: int
+    ) -> tuple[int, int]:
+        """
+        Pick the first cluster of a deleted file and score it.
+
+        70: plausible, nothing to check against; 80: header confirmed;
+        40: some of its clusters were reused; 25: overwritten.
+        """
+        if not self._is_free(start_cluster):
+            return start_cluster, 25
+        verdict = _magic_matches(ftype, self._head(start_cluster))
+        if verdict is False and hi == 0 and self._fat_bits == 32:
+            # Some systems clear the high word of the start cluster on delete.
+            for high in range(1, (self._max_cluster >> 16) + 1):
+                cand = (high << 16) | start_cluster
+                if cand > self._max_cluster:
+                    break
+                if self._is_free(cand) and _magic_matches(ftype, self._head(cand)):
+                    start_cluster, verdict = cand, True
+                    break
+        if verdict is False:
+            return start_cluster, 25
+        span = min(needed, self._FREE_CHECK_MAX_CLUSTERS)
+        last = min(self._max_cluster, start_cluster + span - 1)
+        if any(not self._is_free(c) for c in range(start_cluster + 1, last + 1)):
+            return start_cluster, 40
+        return start_cluster, 80 if verdict else 70
+
+
+class FAT16Parser(FAT32Parser):
+    """FAT12 and FAT16 volumes (old disks, camera cards up to 2 GB)."""
+
+    name = "FAT16"
+    _SOURCE = "fat16"
+
+    def _parse_bpb(self) -> bool:
+        f = self._read_bpb_fields()
+        if f is None:
+            return False
+        data = f["data"]
+        bps, spc = f["bps"], f["spc"]
+        if data[0] not in (0xEB, 0xE9) or bps not in (512, 1024, 2048, 4096):
+            return False
+        if spc & (spc - 1) or f["reserved"] == 0 or f["num_fats"] > 4:
+            return False
+        fat_size = f["fatsz16"]
+        total = f["total16"] or f["total32"]
+        if fat_size == 0 or f["root_entries"] == 0 or total == 0:
+            return False  # FAT32 (or not FAT at all)
+        root_dir_sectors = -(-(f["root_entries"] * 32) // bps)
+        data_sectors = total - (f["reserved"] + f["num_fats"] * fat_size + root_dir_sectors)
+        if data_sectors <= 0:
+            return False
+        clusters = data_sectors // spc
+        if clusters >= 65525:
+            return False
+        self._fat_bits = 12 if clusters < 4085 else 16
+        self.name = f"FAT{self._fat_bits}"
+        self._SOURCE = self.name.lower()
+        self._bytes_per_sector = bps
+        self._cluster_size = bps * spc
+        self._fat_start = f["reserved"] * bps
+        self._root_dir_start = (f["reserved"] + f["num_fats"] * fat_size) * bps
+        self._root_dir_size = root_dir_sectors * bps
+        self._data_start = self._root_dir_start + self._root_dir_size
+        self._root_cluster = 0
+        self._set_max_cluster(f, fat_size, root_dir_sectors)
+        self._fat_cache.clear()
+        self._ready = True
+        _log.info(
+            "[FAT16Parser] %s BPB OK — cluster=%d B, root@%d (%d B), data@%d, base=%d.",
+            self.name,
+            self._cluster_size,
+            self._root_dir_start,
+            self._root_dir_size,
+            self._data_start,
+            self._base,
+        )
+        return True
 
 
 # ── ExFATParser ────────────────────────────────────────────────────────────────
@@ -1071,8 +1500,8 @@ class ExFATParser(BaseFSParser):
 
     _MAX_CHAIN = 65_536
 
-    def __init__(self, raw_device: str, fd: int) -> None:
-        super().__init__(raw_device, fd)
+    def __init__(self, raw_device: str, fd: int, base_offset: int = 0) -> None:
+        super().__init__(raw_device, fd, base_offset)
         # VBR fields populated by _parse_vbr()
         self._bytes_per_sector: int = 0
         self._sectors_per_cluster: int = 0
@@ -1382,7 +1811,8 @@ class ExFATParser(BaseFSParser):
                 "name": name,
                 "type": ftype,
                 "offset": byte_offset,
-                "size_kb": max(1, file_size // 1024),
+                "size_kb": max(1, -(-file_size // 1024)),
+                "size_bytes": file_size,
                 "device": self._device,
                 "integrity": integrity,
                 "mft_path": path_prefix + name,
@@ -1409,21 +1839,6 @@ class ExFATParser(BaseFSParser):
             )
         return count
 
-    # ── Low-level I/O ──────────────────────────────────────────────────────────
-
-    def _read_raw(self, offset: int, size: int) -> bytes:
-        """Seek + read with retry on partial reads."""
-        os.lseek(self._fd, offset, os.SEEK_SET)
-        buf = b""
-        remaining = size
-        while remaining > 0:
-            chunk = os.read(self._fd, remaining)
-            if not chunk:
-                break
-            buf += chunk
-            remaining -= len(chunk)
-        return buf
-
 
 # ── Ext4Parser ────────────────────────────────────────────────────────────────
 
@@ -1447,8 +1862,8 @@ class Ext4Parser(BaseFSParser):
     _EXT4_INLINE_DATA_FL = 0x10000000  # inode has inline data (skip)
     _ROOT_INODE = 2
 
-    def __init__(self, raw_device: str, fd: int) -> None:
-        super().__init__(raw_device, fd)
+    def __init__(self, raw_device: str, fd: int, base_offset: int = 0) -> None:
+        super().__init__(raw_device, fd, base_offset)
         self._block_size: int = 0
         self._inodes_per_group: int = 0
         self._inode_size: int = 0
@@ -1753,7 +2168,8 @@ class Ext4Parser(BaseFSParser):
                 "name": name,
                 "type": ftype,
                 "offset": byte_offset,
-                "size_kb": max(1, file_size // 1024),
+                "size_kb": max(1, -(-file_size // 1024)),
+                "size_bytes": file_size,
                 "device": self._device,
                 "integrity": integrity,
                 "mft_path": path,
@@ -1764,21 +2180,6 @@ class Ext4Parser(BaseFSParser):
         except Exception as exc:
             _log.debug("[Ext4Parser] _make_file_info(%d) raised %s.", inode_num, exc)
             return None
-
-    # ── Low-level I/O ──────────────────────────────────────────────────────────
-
-    def _read_raw(self, offset: int, size: int) -> bytes:
-        """Seek + read with retry on partial reads."""
-        os.lseek(self._fd, offset, os.SEEK_SET)
-        buf = b""
-        remaining = size
-        while remaining > 0:
-            chunk = os.read(self._fd, remaining)
-            if not chunk:
-                break
-            buf += chunk
-            remaining -= len(chunk)
-        return buf
 
 
 # ── HFSPlusParser ─────────────────────────────────────────────────────────────
@@ -1802,8 +2203,8 @@ class HFSPlusParser(BaseFSParser):
     _HFSX_SIG = 0x4858  # "HX"
     _BTREE_NODE_SIZE = 512  # default; read from B-tree header
 
-    def __init__(self, raw_device: str, fd: int) -> None:
-        super().__init__(raw_device, fd)
+    def __init__(self, raw_device: str, fd: int, base_offset: int = 0) -> None:
+        super().__init__(raw_device, fd, base_offset)
         self._block_size: int = 0
         self._total_blocks: int = 0
         self._ready: bool = False
@@ -2019,7 +2420,8 @@ class HFSPlusParser(BaseFSParser):
                             "name": name,
                             "type": ftype,
                             "offset": byte_offset,
-                            "size_kb": max(1, logical_size // 1024),
+                            "size_kb": max(1, -(-logical_size // 1024)),
+                            "size_bytes": logical_size,
                             "device": self._device,
                             "integrity": 85,
                             "mft_path": "/" + name,
@@ -2040,21 +2442,6 @@ class HFSPlusParser(BaseFSParser):
             _log.debug("[HFSPlusParser] _walk_catalog raised %s.", exc)
 
         return count
-
-    # ── Low-level I/O ──────────────────────────────────────────────────────────
-
-    def _read_raw(self, offset: int, size: int) -> bytes:
-        """Seek + read with retry on partial reads."""
-        os.lseek(self._fd, offset, os.SEEK_SET)
-        buf = b""
-        remaining = size
-        while remaining > 0:
-            chunk = os.read(self._fd, remaining)
-            if not chunk:
-                break
-            buf += chunk
-            remaining -= len(chunk)
-        return buf
 
 
 # ── APFSParser ────────────────────────────────────────────────────────────────
@@ -2103,8 +2490,8 @@ class APFSParser(BaseFSParser):
     # within the first checkpoint area; 4096 blocks ~= 16 MiB at 4 KiB.
     _APSB_SCAN_BLOCKS = 4096
 
-    def __init__(self, raw_device: str, fd: int) -> None:
-        super().__init__(raw_device, fd)
+    def __init__(self, raw_device: str, fd: int, base_offset: int = 0) -> None:
+        super().__init__(raw_device, fd, base_offset)
         self._nx_ready: bool = False
         self._nx_block_size: int = 0
         self._nx_block_count: int = 0
@@ -2318,20 +2705,222 @@ class APFSParser(BaseFSParser):
             "fs_flags": apfs_fs_flags,
         }
 
-    # ── Low-level I/O ─────────────────────────────────────────────────────────
 
-    def _read_raw(self, offset: int, size: int) -> bytes:
-        """Seek + read with retry on partial reads."""
-        os.lseek(self._fd, offset, os.SEEK_SET)
-        buf = b""
-        remaining = size
-        while remaining > 0:
-            chunk = os.read(self._fd, remaining)
-            if not chunk:
+# ── Partition tables ──────────────────────────────────────────────────────────
+
+
+@dataclass
+class Partition:
+    """One entry of a partition table, in bytes from the start of the device."""
+
+    index: int  # 1-based, in table order (logical MBR partitions follow primaries)
+    start: int
+    size: int  # 0 when unknown
+    scheme: str  # "MBR", "GPT" or "guess"
+    type_code: str  # "0x0C" for MBR, the type GUID for GPT
+
+
+_MBR_EXTENDED = frozenset({0x05, 0x0F, 0x85})
+_MBR_PROTECTIVE_GPT = 0xEE
+_MBR_MAX_LOGICAL = 128
+_GPT_MAX_ENTRIES = 256
+# Where the first partition of a disk usually starts (sectors): DOS/XP-era
+# disks used 63, Vista and later 2048. Tried when the partition table is gone.
+_GUESSED_STARTS = (63, 2048, 128, 32)
+
+
+def _mbr_entries(sector: bytes) -> list[tuple[int, int, int, int]]:
+    """(status, type, first_lba, sector_count) of the 4 slots of an MBR/EBR."""
+    out = []
+    for i in range(4):
+        base = 0x1BE + i * 16
+        status = sector[base]
+        ptype = sector[base + 4]
+        lba, count = struct.unpack_from("<II", sector, base + 8)
+        out.append((status, ptype, lba, count))
+    return out
+
+
+def _read_gpt(fd: int) -> list[Partition]:
+    for sector_size in (512, 4096):
+        try:
+            hdr = _pread(fd, sector_size, 92)
+        except OSError:
+            continue
+        if len(hdr) < 92 or hdr[:8] != b"EFI PART":
+            continue
+        entry_lba = struct.unpack_from("<Q", hdr, 72)[0]
+        count = min(struct.unpack_from("<I", hdr, 80)[0], _GPT_MAX_ENTRIES)
+        esize = struct.unpack_from("<I", hdr, 84)[0]
+        if esize < 128 or esize > 4096 or entry_lba == 0:
+            continue
+        try:
+            table = _pread(fd, entry_lba * sector_size, count * esize)
+        except OSError:
+            continue
+        parts: list[Partition] = []
+        for i in range(len(table) // esize):
+            entry = table[i * esize : (i + 1) * esize]
+            if entry[:16] == bytes(16):
+                continue
+            first, last = struct.unpack_from("<QQ", entry, 32)
+            if first == 0 or last < first:
+                continue
+            guid = entry[:16]
+            type_code = (
+                f"{struct.unpack_from('<I', guid, 0)[0]:08X}-"
+                f"{struct.unpack_from('<H', guid, 4)[0]:04X}-"
+                f"{struct.unpack_from('<H', guid, 6)[0]:04X}-"
+                f"{guid[8:10].hex().upper()}-{guid[10:16].hex().upper()}"
+            )
+            parts.append(
+                Partition(
+                    index=len(parts) + 1,
+                    start=first * sector_size,
+                    size=(last - first + 1) * sector_size,
+                    scheme="GPT",
+                    type_code=type_code,
+                )
+            )
+        return parts
+    return []
+
+
+def _read_ebr_chain(fd: int, ext_lba: int, parts: list[Partition]) -> None:
+    """Append the logical partitions of an extended partition (linked EBRs)."""
+    cur = ext_lba
+    seen: set[int] = set()
+    while cur not in seen and len(seen) < _MBR_MAX_LOGICAL:
+        seen.add(cur)
+        try:
+            ebr = _pread(fd, cur * 512, 512)
+        except OSError:
+            return
+        if len(ebr) < 512 or ebr[510:512] != b"\x55\xaa":
+            return
+        (_, ptype, rel, count), (_, next_type, next_rel, _), *_ = _mbr_entries(ebr)
+        if ptype and rel and count and ptype not in _MBR_EXTENDED:
+            parts.append(
+                Partition(
+                    index=len(parts) + 1,
+                    start=(cur + rel) * 512,
+                    size=count * 512,
+                    scheme="MBR",
+                    type_code=f"0x{ptype:02X}",
+                )
+            )
+        if next_type not in _MBR_EXTENDED or next_rel == 0:
+            return
+        cur = ext_lba + next_rel
+
+
+def read_partition_table(fd: int) -> list[Partition]:
+    """
+    Partitions of a whole-disk source (physical drive or disk image): MBR
+    primaries, MBR logical partitions inside extended ones, or GPT. Returns
+    [] when sector 0 holds no plausible partition table.
+    """
+    try:
+        sector0 = _pread(fd, 0, 512)
+    except OSError:
+        return []
+    if len(sector0) < 512 or sector0[510:512] != b"\x55\xaa":
+        return []
+    entries = _mbr_entries(sector0)
+    if any(ptype == _MBR_PROTECTIVE_GPT for _, ptype, _, _ in entries):
+        gpt = _read_gpt(fd)
+        if gpt:
+            return gpt
+    # A volume boot sector also ends in 55 AA: only accept slots that look
+    # like a partition table (status 00/80, non-empty entries).
+    if any(status not in (0x00, 0x80) for status, _, _, _ in entries):
+        return []
+    parts: list[Partition] = []
+    for _, ptype, lba, count in entries:
+        if ptype == 0 or lba == 0 or count == 0 or ptype == _MBR_PROTECTIVE_GPT:
+            continue
+        if ptype in _MBR_EXTENDED:
+            _read_ebr_chain(fd, lba, parts)
+            continue
+        parts.append(
+            Partition(
+                index=len(parts) + 1,
+                start=lba * 512,
+                size=count * 512,
+                scheme="MBR",
+                type_code=f"0x{ptype:02X}",
+            )
+        )
+    return parts
+
+
+# ── Volume sets (whole disks) ─────────────────────────────────────────────────
+
+
+class VolumeSet(BaseFSParser):
+    """
+    The filesystems found on the partitions of a whole disk, enumerated one
+    after the other. Each parser reads its volume as if it started at 0; the
+    offsets and data runs it emits are shifted here to device offsets, so
+    extraction and carving dedup work on the raw disk or its image.
+    """
+
+    def __init__(
+        self,
+        raw_device: str,
+        fd: int,
+        volumes: list[tuple[BaseFSParser, Partition]],
+    ) -> None:
+        super().__init__(raw_device, fd)
+        self.volumes = volumes
+        names: list[str] = []
+        for parser, _ in volumes:
+            if parser.name not in names:
+                names.append(parser.name)
+        self.name = "+".join(names) or "UNKNOWN"
+
+    def probe(self) -> bool:
+        return bool(self.volumes)
+
+    def enumerate_files(
+        self,
+        stop_flag: Callable[[], bool],
+        progress_cb: Callable[[int], None],
+        file_found_cb: Callable[[dict], None],
+    ) -> int:
+        total = len(self.volumes)
+        several = total > 1
+        count = 0
+        for k, (parser, part) in enumerate(self.volumes):
+            if stop_flag():
                 break
-            buf += chunk
-            remaining -= len(chunk)
-        return buf
+            shift = part.start
+            label = f"/Partition {part.index} ({parser.name})"
+
+            def _emit(
+                info: dict, shift: int = shift, label: str = label, idx: int = part.index
+            ) -> None:
+                if info.get("offset"):
+                    info["offset"] = int(info["offset"]) + shift
+                runs = info.get("data_runs")
+                if runs:
+                    info["data_runs"] = [(int(s) + shift, int(n)) for s, n in runs]
+                info["partition"] = idx
+                if several and info.get("mft_path"):
+                    info["mft_path"] = label + str(info["mft_path"])
+                file_found_cb(info)
+
+            def _progress(pct: int, k: int = k) -> None:
+                progress_cb(min(100, (k * 100 + max(0, min(100, pct))) // total))
+
+            try:
+                count += parser.enumerate_files(stop_flag, _progress, _emit)
+            except Exception as exc:
+                _log.warning(
+                    "[VolumeSet] %s on partition %d failed: %s", parser.name, part.index, exc
+                )
+        progress_cb(100)
+        return count
 
 
 # ── FS registry ───────────────────────────────────────────────────────────────
@@ -2342,6 +2931,7 @@ class APFSParser(BaseFSParser):
 FS_PARSERS: list[type[BaseFSParser]] = [
     NTFSParser,
     FAT32Parser,
+    FAT16Parser,
     ExFATParser,
     Ext4Parser,
     HFSPlusParser,
@@ -2349,20 +2939,65 @@ FS_PARSERS: list[type[BaseFSParser]] = [
 ]
 
 
-def detect_fs(raw_device: str, fd: int) -> BaseFSParser | None:
-    """
-    Try each registered parser. Return the first whose probe() succeeds, or
-    None if the volume is not recognised. Silent: any exception from a probe
-    is logged at DEBUG level and we move on — the caller will fall through to
-    signature carving.
-    """
+def _probe_at(raw_device: str, fd: int, base_offset: int) -> BaseFSParser | None:
+    """First registered parser that recognises a volume at *base_offset*."""
     for cls in FS_PARSERS:
         try:
-            parser = cls(raw_device, fd)
+            parser = cls(raw_device, fd, base_offset)
+            if isinstance(parser, NTFSParser):
+                parser._is_physical = False  # partitions are handled by detect_fs()
             if parser.probe():
-                _log.info("[detect_fs] %s matched on %s.", cls.name, raw_device)
                 return parser
         except Exception as exc:
-            _log.debug("[detect_fs] %s raised on %s: %s", cls.__name__, raw_device, exc)
+            _log.debug(
+                "[detect_fs] %s raised on %s @%d: %s", cls.__name__, raw_device, base_offset, exc
+            )
+    return None
+
+
+def detect_fs(raw_device: str, fd: int) -> BaseFSParser | None:
+    """
+    Find the filesystem(s) of a source. Returns None when none is recognised;
+    the caller then falls through to signature carving.
+
+    1. A volume starting at offset 0: drive letter, partition image, camera
+       card formatted without a partition table.
+    2. A whole disk (physical drive or disk image): every partition of its
+       MBR/GPT is probed, and the matches are returned as one VolumeSet.
+    3. A whole disk whose partition table is unreadable: volumes are looked
+       for where partitions usually start (sector 63, 2048, ...).
+
+    Silent: any exception from a probe is logged at DEBUG level.
+    """
+    parser = _probe_at(raw_device, fd, 0)
+    if parser is not None:
+        _log.info("[detect_fs] %s matched on %s.", parser.name, raw_device)
+        return parser
+
+    parts = read_partition_table(fd)
+    if not parts:
+        parts = [
+            Partition(index=1, start=lba * 512, size=0, scheme="guess", type_code="")
+            for lba in _GUESSED_STARTS
+        ]
+    volumes: list[tuple[BaseFSParser, Partition]] = []
+    for part in parts:
+        found = _probe_at(raw_device, fd, part.start)
+        if found is None:
+            continue
+        volumes.append((found, part))
+        _log.info(
+            "[detect_fs] %s partition %d (%s %s) at %d: %s.",
+            raw_device,
+            part.index,
+            part.scheme,
+            part.type_code,
+            part.start,
+            found.name,
+        )
+        if part.scheme == "guess":
+            break  # one volume is all a guess can give
+    if volumes:
+        return VolumeSet(raw_device, fd, volumes)
     _log.info("[detect_fs] No FS parser matched %s — carving only.", raw_device)
     return None

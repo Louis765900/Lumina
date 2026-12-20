@@ -34,7 +34,7 @@ python -m PyInstaller lumina.spec --noconfirm
 
 **Lumina** is a Windows-only PyQt6 desktop app for data recovery. It requires Administrator rights to open raw disk devices (`\\.\C:`, `\\.\PhysicalDrive0`). A UAC re-launch is triggered automatically on startup if not elevated.
 
-Product version: **v1.0.0**.
+Product version: **v2.0.0-rc2**. The only place it is written is `app/core/version.py`; `pyproject.toml` (dynamic version), the PyInstaller specs and the release workflow read it from there.
 
 ### Entry flow
 
@@ -84,7 +84,7 @@ ResultsScreen.new_scan_requested()      → show_home()
 
 ### Screen transitions
 
-`_fade_to(idx)` applies a `QGraphicsOpacityEffect` on the entire `QStackedWidget` (100ms fade-out → switch index → 180ms fade-in). The previous effect is always cleared with `setGraphicsEffect(None)` + `deleteLater()` before creating a new one to prevent QPainter crashes.
+`_fade_to(idx)` applies a `QGraphicsOpacityEffect` on the entire `QStackedWidget` (100ms fade-out → switch index → 180ms fade-in). Each call bumps `MainWindow._fade_gen`; the timer callbacks of an older transition see a different generation and do nothing. Installing a new effect lets Qt delete the old one: never call `deleteLater()` on it as well, or overlapping transitions abort PyQt6 ("wrapped C/C++ object … has been deleted").
 
 `show_home()` delays `refresh_disks()` by 310ms via `QTimer.singleShot` to avoid overlapping effects during the transition.
 
@@ -292,7 +292,7 @@ Palette constants are **duplicated** as module-level strings in each screen file
 ### QGraphicsEffect stacking
 Never apply `QGraphicsOpacityEffect` to a widget that is already under another one in the same widget tree — Qt's QPainter crashes with a nested-effect error.
 
-- `_fade_to()` always clears the stack's effect before creating a new one
+- `_fade_to()` replaces the stack's effect (Qt deletes the old one) and ignores callbacks from older transitions
 - `_fade_wrap()` in `screen_home.py` calls `wrap.setGraphicsEffect(None)` in the animation's `finished` signal
 - Never put `QGraphicsDropShadowEffect` on a `DiskCard` that has an opacity effect on its wrapper
 
@@ -323,6 +323,8 @@ Coverage is configured to exclude `app/ui/` (UI widgets aren't unit-tested). `my
 ---
 
 ## Build
+
+The Lumina logo lives in `assets/logo/lumina.svg` (and `lumina-small.svg` for ≤ 32 px). `python scripts/make_logo.py` renders every derived file: `lumina.ico`, `app/ui/assets/lumina.png` (window and title-bar icon through `app/ui/icons.py`), `assets/lumina.icns`, `assets/lumina.png`, `docs/assets/banner.png` and `docs/assets/social-preview.png`.
 
 The project includes `lumina.spec` (PyInstaller), `lumina.ico`, and a pre-compiled `lumina_engine.dll` (the old C bridge — unused). Build output goes to `build/` and `dist/`. The `stitch_export/` and `stitch_results/` folders appear to be export directories from a previous feature.
 
@@ -995,6 +997,132 @@ rewrites), `app/core/repair/jpeg_repair.py` (`diagnose_jpeg` added),
 (macOS `.app` bundle, Linux `.desktop` and AppImage, build script). The
 `app/core/platform.py` abstraction is in place; only the PyInstaller specs
 and packaging scripts are missing.
+
+### Objectif 18 — Disk imaging (ddrescue-style) + physical disk detection
+
+Motivation: the reference rescue case is a 2001 Maxtor IDE disk behind a
+USB-to-SATA/IDE adapter. An old disk must be read **once** into an image;
+every scan then runs on the image (which is also the only source the fast
+native engine accepts).
+
+- **Added**: [app/core/imaging.py](app/core/imaging.py) — `DiskImager`, `RangeMap`, `check_destination`.
+  - Four passes: `copy` (1 MiB blocks, exponential skip on error *and* on slow reads), `fill` (areas skipped by `copy`), `split` (failed blocks re-read sector by sector), `retry` (bad sectors re-read `retries` times).
+  - Map statuses use ddrescue letters: `?` non-tried, `*` non-trimmed, `+` finished, `-` bad. Persisted atomically every 2 s to `<image>.map.json`; a run resumes from it.
+  - Reads go through `_TimedReader` (one helper thread): a source silent for `read_timeout_s` (60 s) raises `DeviceStalledError` with the map saved, instead of freezing.
+  - Unreadable sectors stay zero in the image; a fresh run truncates an existing image first so old bytes never survive.
+  - `check_destination()` refuses: the source file itself, a directory, a missing parent, a destination on a volume of the source disk (`source_letters`), not enough free space.
+- **Added**: `device_size()` in [app/core/platform.py](app/core/platform.py) — regular file size, IOCTL_DISK_GET_LENGTH_INFO on Windows raw devices (lseek returns 0 there), lseek elsewhere.
+- **Modified**: [app/core/disk_detector.py](app/core/disk_detector.py) — `list_physical_disks()`: Windows via one PowerShell call (Win32_DiskDrive + Get-Partition letters + system disk), Linux via `/sys/block`. Entries carry `kind="physical"`, `letters`, `is_system`, `bytes_per_sector`. Logical entries now carry `kind="logical"`. `psutil` import is guarded.
+- **Added**: [app/ui/imaging_dialog.py](app/ui/imaging_dialog.py) — source picker (physical disks first, USB pre-selected), destination picker, live sector map (`_MapBar`), stats, stop/resume prompts, stalled-device guidance, **Analyser cette image** → `ToolsScreen.scan_image_requested(dict)` → `MainWindow._go_scan`.
+- **Modified**: [app/ui/screen_tools.py](app/ui/screen_tools.py) (new first tool card), [app/ui/main_window.py](app/ui/main_window.py) (signal wiring), [app/cli/main.py](app/cli/main.py) (`image` subcommand, `list-disks --physical`), [MANUAL_TESTING.md](MANUAL_TESTING.md) (section 8).
+- **Tests**: [tests/test_imaging.py](tests/test_imaging.py) — 31 tests (RangeMap, clean/bad/flaky sectors, slow-read skipping, per-sector cost of a bad sector, stop + resume without re-reading, stalled device + resume, map/size mismatch, fresh-run zeroing, destination guards, PowerShell/sysfs parsing). Imaging a 512 MB file runs at ~870 MB/s, so the disk is always the bottleneck.
+- **Known follow-ups**: FAT32/exFAT/ext4 parsers do not read the MBR, so on a whole-disk image only NTFS gets filesystem enumeration (others fall back to carving); not yet tested on real Windows hardware.
+- **Test result**: 396 passed, 1 skipped (non-PyQt-event-loop suite).
+
+### Objectif 19 — Exact video/bitmap sizing + container claims
+
+Before: sizes for footerless formats came from per-type guesses bounded by the
+next signature *inside the current 512 KB block*. Measured on synthetic files:
+a 2.3 MB camera MJPEG AVI → 19 KB (+120 fake JPGs from its frames); a 2.3 MB
+MPEG-2 → 1,280 files of 2 KB; a 1.4 MB WMV → 200 MB; a 900 KB BMP → 5 MB.
+
+- **Plugin API**: [base_plugin.py](app/plugins/carvers/base_plugin.py) gains `measure(data, start, footer, read_at, abs_offset) -> Measurement | None` (`size_bytes`, `integrity`, `claims`). Default `None` keeps `estimate_size()`.
+- **Added**: [_source_view.py](app/plugins/carvers/_source_view.py) — `SourceView`, serves bytes from the block or via `read_at` (1 MiB cached windows; short reads = structure ends). Underscore name → skipped by the plugin loader.
+- **New plugins**:
+  - [riff_plugin.py](app/plugins/carvers/riff_plugin.py) — AVI/WAV/WebP/VideoCD `.dat` (CDXA)/MIDI/ANI. Size = RIFF size + 8, verified by walking top-level chunks; OpenDML `RIFF AVIX` blocks appended; unfinalised recordings (size 0) keep the walked chunks (integrity 70). Unknown RIFF forms are now rejected (were `.bin`).
+  - [asf_plugin.py](app/plugins/carvers/asf_plugin.py) — WMV/WMA: File Properties size cross-checked with Header + Data + index objects; broadcast files use header + data + index; `.wma` when only audio streams are declared.
+  - [mpeg_plugin.py](app/plugins/carvers/mpeg_plugin.py) — MPEG-1/2 program streams walked pack by pack (marker bits validated) to `00 00 01 B9` (100) or to the break (75); `.vob` detected from the DVD NAV pack; elementary `00 00 01 B3` streams to `00 00 01 B7` (≤ 64 MB search), extension `.m2v`.
+  - [bmp_plugin.py](app/plugins/carvers/bmp_plugin.py) — full DIB header validation; size recomputed from width × height × bpp and cross-checked with the declared size (often 0).
+- **Modified**: [file_carver.py](app/core/file_carver.py)
+  - `ClaimSet`: byte ranges of verified containers. Candidates inside a claimed range are dropped with reason `"contained"` before any work (MJPEG frames, MPEG packs, nested sequence headers, BMP-looking bytes in WMV data).
+  - `_LookaheadReader`: second read-only fd for `read_at`, reads rounded to 512-byte sectors (Windows raw devices refuse unaligned reads).
+  - `build_file_info_from_candidate(..., read_at=None, claims=None)`; measured files carry `size_bytes`; `size_kb` is rounded **up**.
+- **Modified**: [scan_worker.py](app/workers/scan_worker.py) — native path passes a file-backed `read_at` and a per-scan `ClaimSet`; each native batch is sorted by offset so a container is seen before its contents.
+- **Modified**: extraction ([screen_results.py](app/ui/screen_results.py), [cli/main.py](app/cli/main.py)) — still reads whole KB (alignment), output trimmed to `size_bytes`; "partial" now means fewer bytes than the exact size.
+- **Tests**: [tests/test_video_sizing.py](tests/test_video_sizing.py) — 26 tests with synthetic files larger than the 512 KB block (MJPEG AVI, OpenDML, unfinalised/truncated AVI, WAV, VideoCD, WMV/WMA/broadcast ASF, MPEG-1/2 PS, ES, BMP, ClaimSet, lookahead alignment, native window + read_at). Disabling `ClaimSet` makes the AVI report 120 extra JPGs and the MPEG 1,279 extra files. `tests/test_scan_worker_native.py` fake carver accepts the new kwargs.
+- **Verified**: Rust helper rebuilt, `test_native_parity` passes; an end-to-end native `ScanWorker` scan of an image holding AVI + MPEG + WMV + JPEG returns exactly 4 files, all exact, integrity 100.
+- **Known follow-ups**: QuickTime `.mov` files without `ftyp` (pre-2005 cameras starting with `mdat`/`moov`) are still not detected; `MAX_FILE_CAP`/legacy guesses remain for formats without a plugin (FLV, MKV, TIFF…).
+- **Test result**: 422 passed, 1 skipped.
+
+### Objectif 20 — Whole-disk images: partitions + FAT12/16/32 recovery with original names
+
+Before: every FS parser read its volume at offset 0. On a whole-disk image (or
+`\\.\PhysicalDriveN`) only the first NTFS partition was found; FAT32 fell
+back to carving, so files lost their names and folders. Extraction read one
+contiguous block from `offset`, so fragmented files came out corrupted, and
+sizes were rounded down to the KiB.
+
+- **Partitions** ([fs_parser.py](app/core/fs_parser.py)): `read_partition_table(fd)` — MBR primaries, logical partitions through the EBR chain, GPT (512 and 4096-byte sectors). A volume boot sector is not taken for an MBR (status bytes checked).
+- **`BaseFSParser(raw_device, fd, base_offset=0)`**: one `_read_raw()` for all parsers, shifted by `base_offset` and widened to whole 512-byte sectors (`read_aligned`, required by Windows raw devices). The six duplicated readers are gone.
+- **`detect_fs()`**: (1) a volume at offset 0 → that parser, as before; (2) else every partition is probed → `VolumeSet`; (3) no readable table → volumes looked for at sectors 63, 2048, 128, 32. `VolumeSet` makes offsets/data_runs absolute, adds `partition`, and prefixes `mft_path` with `/Partition N (FS)` when there are several volumes. `NTFSParser`'s own MBR search is only used by direct callers.
+- **FAT rewrite**: `FAT32Parser` + new `FAT16Parser` (FAT12/FAT16: fixed root directory, 12/16-bit FAT). FAT read in cached 64 KiB windows.
+  - Active files follow their cluster chain → coalesced `data_runs` (fragmented files whole).
+  - Deleted files: contiguous clusters; integrity 80 when the first cluster is free and holds the header its extension promises, 70 when the type has no known header, 40 when later clusters were reused, 25 when overwritten. A cleared high word of the start cluster is searched for.
+  - Long names: fixed a pre-existing bug that dropped the last 2 UTF-16 chars of every LFN entry; LFN kept only when its checksum matches; for deleted entries the first letter is recovered through the checksum. NT lowercase flags applied. Names sanitised.
+  - Deleted folders are walked when their cluster is still free and starts with `.`/`..`.
+  - Emits `size_bytes`, `modified` (FAT date), `deleted`; skips empty files.
+- **Exact sizes**: NTFS, exFAT, ext4, HFS+ also emit `size_bytes`; `size_kb` rounded up.
+- **Extraction** ([extraction.py](app/core/extraction.py), new): `plan_reads()` (data_runs for FS files, offset for carved files), `iter_file_bytes()` (sector-aligned), `recovery_relpath()` (original folders kept, Windows-safe names), `unique_path()` (`name (2).jpg`). Used by `_ExtractionWorker` and `cli recover`; the CLI's 500 MB cap is gone.
+- **Dedup**: `claimed_runs()` in [dedup.py](app/core/dedup.py) — FS records with integrity < 50 no longer hide carver results.
+- **Quick scan**: works for every parser (status text no longer says NTFS). CLI bug fixed: `scan --mode quick` skipped the filesystem entirely.
+- **UI**: FS badge + `DEL`/`OK` badges for every filesystem (was `source == "mft"` only); detail panel shows `Partition` and `Modifié`.
+- **Tests**: [tests/test_fat_disk_image.py](tests/test_fat_disk_image.py) — 35 tests with a pure-Python FAT12/16/32 + MBR/EBR/GPT builder (fragmented, deleted, overwritten, cleared high word, stale LFN, 3-entry LFN, deleted folder, damaged MBR, extraction helpers, CLI quick scan + recover). `test_fat32_parser.py` LFN fixture now writes the spec checksum and all 13 chars.
+- **Verified** on an image built with `sfdisk` + `mkfs.vfat` + mtools (FAT32 at sector 63 + FAT16 logical partition): every file byte-identical, deleted `Noël 2003.jpg` recovered with its full name; ScanWorker quick/deep (Python and native) return the 9 named files and no carved duplicates. 20,000 files enumerate in 0.74 s.
+- **Test result**: 458 passed.
+
+### Objectif 21 — Old QuickTime .mov (no `ftyp`) + MP4 sized through the source
+
+Before: only `ftyp<brand>` was a video signature, so QuickTime files written by
+cameras and QuickTime Player before ~2005 (`mdat…moov`, `moov…mdat`,
+`wide mdat…`, `pnot PICT…`) were never found — only their MJPEG frames came
+out as hundreds of JPGs. MP4 sizes were computed from the scan block alone and
+nothing inside an MP4 was claimed.
+
+- **Added**: [_bmff.py](app/plugins/carvers/_bmff.py) — shared atom walker through `SourceView`: `walk_top_level()` (strict top-level whitelist, stops at a second `ftyp`/`moov` or at a new `mdat`/`wide`/`pnot` once the movie is complete, marks truncation and size-0 atoms), `moov_looks_valid()` (`mvhd`/`cmov` first, tracks present), `first_chunk_offset()` + `chunks_point_into_mdat()` (stco/co64 cross-check), `find_leading_start()` (ftyp/wide/pnot/PICT ending exactly at the hit), `view_around()` (bytes before the hit, through `read_at` when the hit is at the start of a block/native window).
+- **Added**: [quicktime_plugin.py](app/plugins/carvers/quicktime_plugin.py) — signatures `00000008 wide`, `00000014 pnot`, `mdat`, `moov`. Accepted only when the walk holds `moov` + `mdat` and a valid index; integrity 100 (index points into mdat), 90 (compressed index), 60 (index elsewhere: repair), 70 (truncated). `ftyp` with a brand the MP4 plugin does not list is found this way too (extension from the brand). Whole file claimed.
+- **Modified**: [mp4_plugin.py](app/plugins/carvers/mp4_plugin.py) — `measure()` walks through the source: exact size, claims the file (inner atoms/thumbnails no longer reported), integrity 70 for truncated or index-less files, 60 when the index disagrees. `brand_extension()` factored out.
+- **Plugin API**: `Measurement` gains `lead` (bytes between file start and the hit — replaces the hard-coded `ftyp` −4 for measured files) and `ext`; `REJECT` lets `measure()` drop a candidate.
+- **Tests**: [tests/test_quicktime_carving.py](tests/test_quicktime_carving.py) — 19 tests (mdat-first, fast-start, wide, pnot+PICT, unlisted ftyp brand, bad index, truncated, text with atom names, moov without tracks, back-to-back movies in both orders, byte-exact extraction, hit at window start via `read_at`, MP4 claims/truncation/brands). `test_mp4_discovered_with_exact_size` now checks `size_bytes` (KiB rounded up).
+- **Verified** with real MJPEG+PCM QuickTime files made by ffmpeg, `ftyp` stripped and `stco` rebased (`wide mdat moov` and camera-style `mdat moov`), plus an `ftypqt` file, between noise in an image: ScanWorker Python and native both return the 3 MOVs at the right offsets, exact sizes, integrity 100; extracted files are byte-identical and ffprobe reads 6.0 s each.
+- **Test result**: 476 passed.
+
+### Objectif 22 — Noise filtering, exact image sizes
+
+Before: 32 MB of random bytes (what compressed data looks like) gave 3,501
+"recovered" files: 2-byte signatures (MP3/AAC frame sync, `MZ`) and 3-byte
+ones (`BZh`, `FWS`, gzip) were accepted on sight. Worse, every camera JPEG
+was cut at the `FF D9` of its EXIF thumbnail (a 780 KB photo came out as
+8 KB, integrity 100), and the thumbnail and the EXIF TIFF header were
+reported as two extra files. GIFs ended at the first `0x3B` byte, RTF at the
+first `}`, PNG at the first `IEND` in the block; tar and ISO were reported
+at their magic (257 / 32,769 bytes after the real start).
+
+- **JPEG** ([jpeg_plugin.py](app/plugins/carvers/jpeg_plugin.py)): `walk_jpeg()` follows the segment structure (APPn skipped by length, entropy data searched for the next real marker with one regex per window) through the source; exact size, claims complete photos only (a cut photo, integrity 70, may have run into the next file). Unwalkable headers are rejected when the source is readable. The naive `FF D9` search is only a last resort in `estimate_size()` (integrity 75).
+- **New plugins**, all sizing through `SourceView` and claiming what they verified:
+  - [png_plugin.py](app/plugins/carvers/png_plugin.py) — IHDR check, chunk walk with CRC-32; a bad CRC stops at the last good chunk (70, not claimed).
+  - [gif_plugin.py](app/plugins/carvers/gif_plugin.py) — block / sub-block walk to the `0x3B` trailer.
+  - [tiff_plugin.py](app/plugins/carvers/tiff_plugin.py) — IFD graph walk (strips, tiles, thumbnail, EXIF/GPS/sub-IFDs, values > 4 bytes); extension from Make / DNGVersion (`.cr2/.nef/.arw/.orf/.pef/.dng`).
+  - [mpeg_audio_plugin.py](app/plugins/carvers/mpeg_audio_plugin.py) — MP3/MP2/AAC: kept only when ≥ 6 chained frames agree; ID3v2 in front and ID3v1 at the end included; integrity 100 when the end is confirmed (ID3v1, Xing/Info/VBRI byte count), 90 otherwise.
+  - [pe_plugin.py](app/plugins/carvers/pe_plugin.py) — `MZ` kept only with a PE header (machine, sections, optional-header magic, file alignment); size from the section table and the Authenticode directory; `.exe/.dll/.sys`. Resources inside DLLs (icons, AVI, JPEG) are claimed.
+  - [ole2_plugin.py](app/plugins/carvers/ole2_plugin.py) — compound files: size from the last used FAT sector; FAT must mark its own sectors FATSECT; extension from stream names (`.doc/.xls/.ppt/.msg/.msi/.vsd`, `Catalog` → Thumbs `.db`). Pictures inside documents and Thumbs.db thumbnails are claimed.
+- **Legacy table** ([_legacy_checks.py](app/plugins/carvers/_legacy_checks.py)): one check per remaining signature, returning `REJECT`, `None` (plausible, legacy estimate) or an exact `Measurement`. Exact sizes for gzip / bzip2 / xz (decompressed to their end), 7z, CAB, tar (lead 257, header checksums), ISO 9660 (lead 0x8001), AIFF, Ogg/Opus (page walk), FLV, MPEG-TS (188/192-byte packets, walks back to the first packet), Matroska/WebM, RealMedia, WavPack (+ APE tag), PSD (raw/RLE), WMF, RTF (brace matching, 7-bit text), PST, ELF, SWF. Format checks only for FLAC, APE, VMDK, Java class. The dead `MZ`/`BM`/RIFF/FORM/OLE2/ASF branches and `_riff_ext/_form_ext/_ole2_ext` are gone.
+- **Older plugins tightened**: MP4 rejects a lone `ftyp` box (or one of size 0); MPEG elementary streams need the marker bit and a following GOP or picture header; ORF/RW2 are walked as TIFF and RAF sized from its offset table ([raw_plugin.py](app/plugins/carvers/raw_plugin.py)).
+- **Native path speed**: `ScanWorker` read a 4 MB window per native candidate; it now reads 64 KB, calls `FileCarver.quick_reject()` (header + `validate_mime`), and reads 4 MB only for survivors: 14 → 100 MB/s on a 458 MB mixed image, same 800 files.
+- **UI**: `WEBM/M2V/M4V/3G2/F4V/OGV/DAT`, `MP2/MID`, `MSG/VSD` added to the Vidéos / Audio / Documents filters.
+- **Tests**: [tests/test_noise_filtering.py](tests/test_noise_filtering.py) — 32 tests with pure-Python builders (random data → 0 files; every signature followed by garbage → 0 files; camera JPEG with EXIF thumbnail; truncated photo then PNG; PNG CRC; GIF full of `0x3B`; TIFF LE/BE; MP3 with/without tags; ADTS; PE with resources; DLL; DOS MZ; Thumbs.db; Word; gzip/bzip2/xz/tar/ISO/RTF/7z/SWF/Ogg; `quick_reject`). Fixtures fixed: the JPEG test had a DQT one byte short, PNG tests used a header followed by zeros, the MPEG ES test had no picture after its sequence header.
+- **Verified** with real files (Pillow camera-style JPEGs with EXIF thumbnails and TIFFs, ffmpeg MP3/VBR/AAC/Ogg/Opus/AIFF/WavPack/FLV/MKV/WebM/TS/RM/SWF, LibreOffice `.doc` with a photo and `.xls`, distlib/ripgrep `.exe`, gzip/bzip2/xz/tar, `/bin/ls`) between random data: Python and native engines return the same 40 files, byte-exact except FLAC (no size field, estimate), RM (declares 10 bytes more than ffmpeg writes), RTF/tar (trailing newline / record padding left out); 32 MB of random data → 0 files (was 3,501).
+- **Test result**: 508 passed.
+
+### Objectif 23 — Logo, illustrated README, release pipeline
+
+- **Logo**: `assets/logo/*.svg` + [scripts/make_logo.py](scripts/make_logo.py) (ICO with 9 sizes, PNGs, ICNS, GitHub banner and social preview). `main.py` sets the window icon and, on Windows, an AppUserModelID so the taskbar shows it; the title bar shows the logo instead of the letter "L". The three specs bundle `app/ui/assets`.
+- **Demo + recorder**: [scripts/demo_disk.py](scripts/demo_disk.py) builds a 96 MiB MBR + FAT32 disk (procedural Pillow photos, deleted files, a deleted folder, carve-only JPEGs in the free tail). [scripts/make_screenshots.py](scripts/make_screenshots.py) drives the real `MainWindow` offscreen on it — imaging with simulated bad sectors, deep scan, recovery — and writes `docs/screenshots/*.png` and `docs/gifs/*.gif`. Disk lists, file dialogs and read speed are patched only inside that script. The scan stretch plays 3× faster in the GIF. The Python engine holds the GIL during carving: frequent UI grabs starve it, hence the paced reads in the recorder.
+- **Bugs found by the recording, fixed**: overlapping `_fade_to` transitions aborted PyQt6; `_ScanModeDialog._tb` used before assignment; results grid did not reflow (and lost the selection) when the detail panel opened; thumbnails ignored `data_runs`; `os.startfile` (Windows-only) replaced by `QDesktopServices`; scan-screen integrity labels now match the results screen; CLI `--quiet` printed INFO logs (the console handler now carries the level).
+- **FAT**: files inside a deleted folder are reported `deleted=True` (`in_deleted` carried through the walk stack).
+- **Packaging**: `pyproject.toml` gains `[build-system]`, package discovery limited to `app*`, package data (QSS, PNG, SVG) and a dynamic version, so `pip install .` installs the `lumina` command. `lumina.spec` embeds a Windows version resource built from `app/core/version.py`.
+- **Release**: [.github/workflows/release.yml](.github/workflows/release.yml) — on a `v*` tag, builds on windows-latest, refuses a tag that differs from `VERSION`, publishes `Lumina.exe` + `SHA256SUMS.txt` with notes from [scripts/release_notes.py](scripts/release_notes.py) (the `CHANGELOG.md` section, unwrapped). Tags with a suffix become pre-releases.
+- **Repo files**: new README (banner, badges, GIF tutorial, screenshots, rescue guide, CLI, roadmap), `CHANGELOG.md`, `CONTRIBUTING.md`, `SECURITY.md`, issue forms and PR template. The Jekyll `_config.yml`/`index.md` that sat in `.github/workflows/` (and failed as a workflow on every push) moved to `docs/`, which is now the Pages source.
+- **Tests**: `tests/test_release.py` (version single source, changelog section, notes), two UI tests (overlapping transitions, grid reflow), one FAT test (deleted folder).
 
 ### Update policy
 

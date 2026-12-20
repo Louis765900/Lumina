@@ -66,12 +66,19 @@ def to_raw_device(device: str) -> str:
     Windows: "C:" -> "\\\\.\\C:"
     Linux:   "/dev/sda" -> "/dev/sda" (unchanged)
     macOS:   "/dev/disk0" -> "/dev/rdisk0" (raw character device)
+
+    A regular file (a disk image) is returned unchanged on every platform:
+    "D:\\images\\maxtor.img" must not become the whole D: volume.
     """
     dev = device.strip()
+    if os.path.isfile(dev):
+        return dev
     if PLATFORM == "win32":
         if dev.startswith("\\\\.\\") or dev.startswith("\\\\?\\"):
             return dev
         if len(dev) >= 2 and dev[1] == ":":
+            if dev[2:] not in ("", "\\", "/"):
+                raise ValueError(f"Not a drive or an existing image file: {dev!r}")
             return f"\\\\.\\{dev[0].upper()}:"
         if dev.startswith("\\\\"):
             return dev
@@ -151,3 +158,77 @@ def fsck_command(device: str) -> list[str]:
         return ["diskutil", "verifyVolume", dev]
     else:
         return ["fsck", "-n", device]
+
+
+# ── Device size ───────────────────────────────────────────────────────────────
+
+_IOCTL_DISK_GET_LENGTH_INFO = 0x0007405C
+
+
+def device_size(path: str) -> int:
+    """
+    Return the size in bytes of a regular file, a raw device or a volume.
+
+    Windows raw devices (``\\\\.\\PhysicalDriveN``, ``\\\\.\\E:``) report 0 through
+    ``lseek(SEEK_END)``, so they are measured with IOCTL_DISK_GET_LENGTH_INFO.
+    Returns 0 when the size cannot be determined.
+    """
+    try:
+        if os.path.isfile(path):
+            return os.path.getsize(path)
+    except OSError:
+        pass
+
+    if PLATFORM == "win32":
+        size = _win_ioctl_length(path)
+        if size > 0:
+            return size
+
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0))
+    except OSError as exc:
+        _log.warning("[platform] cannot open %s to measure it: %s", path, exc)
+        return 0
+    try:
+        return max(0, os.lseek(fd, 0, os.SEEK_END))
+    except OSError:
+        return 0
+    finally:
+        os.close(fd)
+
+
+def _win_ioctl_length(path: str) -> int:  # pragma: no cover - Windows only
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+        kernel32.CreateFileW.restype = wintypes.HANDLE
+        kernel32.CreateFileW.argtypes = [
+            wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+            wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE,
+        ]
+        kernel32.DeviceIoControl.argtypes = [
+            wintypes.HANDLE, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
+            ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD), ctypes.c_void_p,
+        ]
+        generic_read = 0x80000000
+        share_rw = 0x1 | 0x2
+        open_existing = 3
+        handle = kernel32.CreateFileW(path, generic_read, share_rw, None, open_existing, 0, None)
+        invalid = wintypes.HANDLE(-1).value
+        if not handle or handle == invalid:
+            return 0
+        try:
+            length = ctypes.c_longlong(0)
+            returned = wintypes.DWORD(0)
+            ok = kernel32.DeviceIoControl(
+                handle, _IOCTL_DISK_GET_LENGTH_INFO, None, 0,
+                ctypes.byref(length), ctypes.sizeof(length), ctypes.byref(returned), None,
+            )
+            return int(length.value) if ok else 0
+        finally:
+            kernel32.CloseHandle(handle)
+    except Exception as exc:
+        _log.debug("[platform] IOCTL length failed for %s: %s", path, exc)
+        return 0

@@ -1,5 +1,5 @@
 """
-Lumina - Data Recovery v2.0.0-rc1
+Lumina - Data Recovery v2.0.0-rc2
 Point d'entrée : vérification des droits admin + bootstrap Qt.
 """
 
@@ -36,6 +36,17 @@ def main():
     app.setApplicationName("Lumina")
     app.setApplicationVersion(VERSION)
     app.setOrganizationName("Lumina Data Recovery")
+    if sys.platform == "win32":
+        # Own taskbar entry and icon instead of python.exe's when run from source.
+        try:
+            import ctypes
+
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Lumina.DataRecovery")
+        except (AttributeError, OSError):
+            pass
+    from app.ui.icons import app_icon
+
+    app.setWindowIcon(app_icon())
     app.setQuitOnLastWindowClosed(False)
 
     # Charger la feuille de style

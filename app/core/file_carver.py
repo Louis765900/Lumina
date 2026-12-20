@@ -14,6 +14,8 @@ full logging to logs/lumina.log.
 
 from __future__ import annotations
 
+import bisect
+import contextlib
 import importlib
 import logging
 import os
@@ -24,6 +26,7 @@ from collections.abc import Callable
 from typing import Any
 
 from app.core.recovery import ensure_lumina_log
+from app.plugins.carvers._legacy_checks import CHECKS as LEGACY_CHECKS
 from app.plugins.carvers.base_plugin import BaseCarverPlugin
 
 # ── Logger setup ──────────────────────────────────────────────────────────────
@@ -117,7 +120,7 @@ SIGNATURES: dict[str, list[tuple[bytes, bytes | None]]] = {
         (b"\x1a\x45\xdf\xa3", None),   # EBML header (also .webm)
     ],
     ".avi": [
-        # RIFF container — sub-type (AVI/WAV/WEBP) discriminated at offset+8 by _riff_ext()
+        # RIFF container (AVI/WAV/WebP/…): handled by riff_plugin.
         (b"RIFF", None),
     ],
     ".flv": [
@@ -170,9 +173,9 @@ SIGNATURES: dict[str, list[tuple[bytes, bytes | None]]] = {
     ],
     # .aiff is detected via RIFF-style FORM container discriminated at offset+8.
     # The 4-byte size field is never zero in real files, so we match on FORM
-    # prefix only and discriminate the sub-type (AIFF/AIFC) in _form_ext().
+    # prefix only; _legacy_checks keeps AIFF/AIFC and rejects other FORM types.
     ".aiff": [
-        (b"FORM", None),   # discriminated by _form_ext() at offset+8
+        (b"FORM", None),   # AIFF/AIFC checked at offset+8 by _legacy_checks
     ],
     ".opus": [
         (b"OggS\x00\x02\x00\x00\x00\x00\x00\x00\x00\x00", None),  # Ogg Opus
@@ -337,52 +340,84 @@ SIGNATURES: dict[str, list[tuple[bytes, bytes | None]]] = {
 }
 
 
-# ── RIFF sub-type discrimination ──────────────────────────────────────────────
-def _riff_ext(data: bytes, idx: int) -> str:
-    """Return specific extension based on RIFF sub-type at idx."""
-    try:
-        sub = data[idx + 8: idx + 12]
-        if sub == b"WEBP":
-            return ".webp"
-        if sub == b"WAVE":
-            return ".wav"
-        if sub == b"AVI ":
-            return ".avi"
-        if sub == b"RMID":
-            return ".mid"
-        if sub[:3] == b"CDX":
-            return ".cda"
-    except IndexError:
-        pass
-    return ".bin"   # unknown RIFF sub-type — don't pretend it's AVI
+# ── Claimed ranges (container contents) ──────────────────────────────────────
+class ClaimSet:
+    """
+    Byte ranges already attributed to a verified container (AVI, ASF, MPEG-PS).
+    Signatures found inside such a range are not separate files: an MJPEG AVI
+    holds one JPEG per frame, an MPEG file one pack header every 2 KB.
+    """
+
+    def __init__(self) -> None:
+        self._starts: list[int] = []
+        self._ends: list[int] = []
+
+    def add(self, start: int, end: int) -> None:
+        if end <= start:
+            return
+        i = bisect.bisect_right(self._starts, start)
+        # Merge with the previous range if they touch.
+        if i > 0 and self._ends[i - 1] >= start:
+            i -= 1
+            start = self._starts[i]
+            end = max(end, self._ends[i])
+            del self._starts[i]
+            del self._ends[i]
+        while i < len(self._starts) and self._starts[i] <= end:
+            end = max(end, self._ends[i])
+            del self._starts[i]
+            del self._ends[i]
+        self._starts.insert(i, start)
+        self._ends.insert(i, end)
+
+    def contains(self, offset: int) -> bool:
+        i = bisect.bisect_right(self._starts, offset) - 1
+        return i >= 0 and offset < self._ends[i]
+
+    def __len__(self) -> int:
+        return len(self._starts)
 
 
-# ── FORM/IFF sub-type discrimination (AIFF, AIFC, others) ────────────────────
-def _form_ext(data: bytes, idx: int) -> str:
-    """Return .aiff, .aifc, or .avi (RIFF fallback) from FORM/RIFF sub-type."""
-    try:
-        sub = data[idx + 8: idx + 12]
-        if sub == b"AIFF":
-            return ".aiff"
-        if sub == b"AIFC":
-            return ".aiff"
-        # Could be a RIFF container mislabelled as FORM — delegate
-        return _riff_ext(data, idx)
-    except IndexError:
-        return ".bin"
+class _LookaheadReader:
+    """
+    Second read-only handle on the scanned device, used by container plugins
+    to read past the current block without moving the scanner's position.
+    Reads are rounded to 512-byte sectors (required for Windows raw devices);
+    any read error simply returns the bytes obtained so far.
+    """
 
+    _SECTOR = 512
 
-# ── OLE2 sub-type discrimination ─────────────────────────────────────────────
-def _ole2_ext(data: bytes, idx: int) -> str:
-    """Return .doc, .xls, .ppt or .msg based on OLE2 entry names."""
-    chunk = data[idx: idx + 2048]
-    if b"W\x00o\x00r\x00k\x00b\x00o\x00o\x00k" in chunk:  # "Workbook" in UTF-16
-        return ".xls"
-    if b"P\x00o\x00w\x00e\x00r\x00P\x00o\x00i\x00n\x00t" in chunk:
-        return ".ppt"
-    if b"S\x00u\x00b\x00s\x00t\x00i\x00t\x00u\x00t\x00e" in chunk:
-        return ".msg"
-    return ".doc"
+    def __init__(self, device: str) -> None:
+        self._device = device
+        self._fd: int | None = None
+        self._failed = False
+
+    def read_at(self, offset: int, length: int) -> bytes:
+        if self._failed or length <= 0 or offset < 0:
+            return b""
+        if self._fd is None:
+            try:
+                self._fd = os.open(self._device, os.O_RDONLY | getattr(os, "O_BINARY", 0))
+            except OSError as exc:
+                _log.debug("Lookahead open failed on %s: %s", self._device, exc)
+                self._failed = True
+                return b""
+        base = offset - offset % self._SECTOR
+        skip = offset - base
+        want = -(-(skip + length) // self._SECTOR) * self._SECTOR
+        try:
+            os.lseek(self._fd, base, os.SEEK_SET)
+            chunk = os.read(self._fd, want)
+        except OSError:
+            return b""
+        return chunk[skip: skip + length]
+
+    def close(self) -> None:
+        if self._fd is not None:
+            with contextlib.suppress(OSError):
+                os.close(self._fd)
+            self._fd = None
 
 
 class FileCarver:
@@ -499,6 +534,24 @@ class FileCarver:
             for signature_id, (header, ext, _footer, _plugin) in self._signature_id_map.items()
         ]
 
+    def quick_reject(self, signature_id: str, data: bytes, idx: int) -> bool:
+        """
+        Cheap first look at a candidate (header bytes and the plugin's
+        validate_mime on its first 4 KB). True means it can be dropped without
+        reading the larger validation window: most 2-byte hits (MP3/AAC frame
+        sync, "MZ") in compressed data end here.
+        """
+        entry = self._signature_id_map.get(signature_id)
+        if entry is None:
+            return True
+        header, _ext, _footer, plugin = entry
+        if data[idx: idx + len(header)] != header:
+            return True
+        if plugin is None:
+            return False
+        candidate = data[idx: idx + _MIME_WINDOW]
+        return len(candidate) >= plugin.min_size and not plugin.validate_mime(candidate)
+
     def build_file_info_from_candidate(
         self,
         *,
@@ -510,6 +563,8 @@ class FileCarver:
         counter: dict[str, int],
         dedup_check: Callable[..., Any] | None = None,
         source: str = "carver",
+        read_at: Callable[[int, int], bytes] | None = None,
+        claims: ClaimSet | None = None,
     ) -> tuple[dict | None, str | None]:
         """
         Validate and convert a signature candidate into Lumina's file_info dict.
@@ -517,6 +572,12 @@ class FileCarver:
         This is shared by the Python regex scanner and the Rust native candidate
         pipeline so MIME validation, extension refinement, size estimation, ftyp
         offset correction, and dedup semantics stay identical.
+
+        read_at: optional ``(abs_offset, length) -> bytes`` used by container
+            plugins to measure files larger than `data`.
+        claims: optional :class:`ClaimSet`; candidates inside a verified
+            container are dropped ("contained") and verified containers are
+            added to it.
         """
         entry = self._signature_id_map.get(signature_id)
         if entry is None:
@@ -526,6 +587,13 @@ class FileCarver:
         idx = candidate_offset - data_base_offset
         if idx < 0 or idx + len(header) > len(data) or data[idx: idx + len(header)] != header:
             return None, "mismatch"
+
+        if claims is not None and claims.contains(candidate_offset):
+            return None, "contained"
+
+        exact_size: int | None = None
+        claim = False
+        lead: int | None = None
 
         if plugin is not None:
             ext = plugin.refine_extension(data, idx)
@@ -539,43 +607,50 @@ class FileCarver:
                 )
                 return None, "reject"
 
-            size_kb, integrity = plugin.estimate_size(data, idx, footer)
+            measured = None
+            try:
+                measured = plugin.measure(data, idx, footer, read_at, candidate_offset)
+            except Exception as exc:
+                _log.debug("measure() failed for %s @ %d: %s", ext, candidate_offset, exc)
+            if measured is not None and measured.size_bytes < 0:
+                return None, "reject"
+            if measured is not None and measured.size_bytes > 0:
+                exact_size = int(measured.size_bytes)
+                size_kb = max(1, -(-exact_size // 1024))
+                integrity = int(measured.integrity)
+                claim = bool(measured.claims)
+                lead = int(measured.lead)
+                if measured.ext:
+                    ext = measured.ext
+            else:
+                size_kb, integrity = plugin.estimate_size(data, idx, footer)
         else:
-            # ── Legacy format validation before size estimation ────────────
-            if header == b"MZ":
-                # Validate PE header when it's reachable within the data window.
-                # If the window is too small (fragmented file), keep the candidate
-                # at reduced integrity rather than discarding a real executable.
-                pe_off_pos = idx + 0x3C
-                if pe_off_pos + 4 <= len(data):
-                    pe_off = int.from_bytes(data[pe_off_pos:pe_off_pos + 4], "little")
-                    pe_sig_pos = idx + pe_off
-                    if pe_off >= 4 and pe_sig_pos + 4 <= len(data) and data[pe_sig_pos:pe_sig_pos + 4] != b"PE\x00\x00":
-                        return None, "reject"
-                    # pe_off out of window → accept with integrity 60 (set below)
+            # Legacy signature: format check (and exact size when the format
+            # records it) before falling back to the per-type estimate.
+            check = LEGACY_CHECKS.get(header)
+            measured = None
+            if check is not None:
+                try:
+                    measured = check(data, idx, read_at, candidate_offset)
+                except Exception as exc:
+                    _log.debug("legacy check failed for %s @ %d: %s", ext, candidate_offset, exc)
+            if measured is not None and measured.size_bytes < 0:
+                return None, "reject"
+            if measured is not None:
+                lead = int(measured.lead)
+                if measured.ext:
+                    ext = measured.ext
+            if measured is not None and measured.size_bytes > 0:
+                exact_size = int(measured.size_bytes)
+                size_kb = max(1, -(-exact_size // 1024))
+                integrity = int(measured.integrity)
+                claim = bool(measured.claims)
+            else:
+                size_kb, integrity = self._estimate_size(data, idx, footer, ext)
 
-            elif header == b"BM":
-                # BMP reserved bytes 6-9 must be zero; pixel-data offset must be sane.
-                if idx + 14 > len(data):
-                    return None, "reject"
-                if data[idx + 6:idx + 10] != b"\x00\x00\x00\x00":
-                    return None, "reject"
-                pix_off = int.from_bytes(data[idx + 10:idx + 14], "little")
-                if pix_off < 26 or pix_off > 16384:
-                    return None, "reject"
-
-            if header == b"RIFF" or header == b"FORM":
-                ext = _form_ext(data, idx) if header == b"FORM" else _riff_ext(data, idx)
-            elif ext == ".doc" and header == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
-                ext = _ole2_ext(data, idx)
-            elif header.startswith(b"\x30\x26\xb2\x75"):
-                chunk = data[idx: idx + 48]
-                ext = ".wma" if b"\xf8\x03\x36\x4c\x65\x18\xcf\x11" in chunk else ".wmv"
-
-            size_kb, integrity = self._estimate_size(data, idx, footer, ext)
-
-        ftyp_offset = 4 if header[:4] == b"ftyp" and idx >= 4 else 0
-        abs_offset = candidate_offset - ftyp_offset
+        if lead is None:
+            lead = 4 if header[:4] == b"ftyp" and idx >= 4 else 0
+        abs_offset = candidate_offset - lead
 
         if dedup_check is not None:
             try:
@@ -584,8 +659,11 @@ class FileCarver:
             except Exception as exc:
                 _log.debug("dedup_check raised: %s — treating as non-dup.", exc)
 
+        if claims is not None and claim and exact_size:
+            claims.add(abs_offset, abs_offset + exact_size)
+
         counter[ext] = counter.get(ext, 0) + 1
-        return {
+        info: dict[str, Any] = {
             "name":      f"recovered_{ext.lstrip('.')}_{counter[ext]:04d}{ext}",
             "type":      ext.upper().lstrip("."),
             "offset":    abs_offset,
@@ -593,7 +671,10 @@ class FileCarver:
             "device":    device,
             "integrity": integrity,
             "source":    source,
-        }, None
+        }
+        if exact_size:
+            info["size_bytes"] = exact_size
+        return info, None
 
     # ── Scan ──────────────────────────────────────────────────────────────────
     def scan(
@@ -632,6 +713,9 @@ class FileCarver:
 
         skip_count    = 0
         reject_count  = 0
+        contained_count = 0
+        lookahead = _LookaheadReader(device)
+        claims = ClaimSet()
 
         try:
             total_bytes = max_bytes or self._get_device_size(device)
@@ -703,12 +787,16 @@ class FileCarver:
                         counter=counter,
                         dedup_check=dedup_check,
                         source="carver",
+                        read_at=lookahead.read_at,
+                        claims=claims,
                     )
                     if file_info is None:
                         if reason == "reject":
                             reject_count += 1
                         elif reason == "dedup":
                             dedup_count += 1
+                        elif reason == "contained":
+                            contained_count += 1
                         continue
 
                     found.append(file_info)
@@ -737,13 +825,15 @@ class FileCarver:
 
         finally:
             os.close(fd)
+            lookahead.close()
 
         if progress_cb:
             progress_cb(100)
 
         _log.info(
-            "Scan complete: %d file(s) found, %d sector(s) skipped, %d candidate(s) rejected, %d deduplicated vs FS metadata.",
-            len(found), skip_count, reject_count, dedup_count,
+            "Scan complete: %d file(s) found, %d sector(s) skipped, %d candidate(s) rejected, "
+            "%d deduplicated vs FS metadata, %d inside recovered containers.",
+            len(found), skip_count, reject_count, dedup_count, contained_count,
         )
         return found
 

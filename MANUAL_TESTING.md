@@ -1,4 +1,4 @@
-# Lumina v2.0.0-rc1 Manual Testing
+# Lumina v2.0.0-rc2 Manual Testing
 
 Use this checklist before distributing a build.
 
@@ -34,6 +34,10 @@ Use this checklist before distributing a build.
 
 - Run Quick Scan on an NTFS-compatible source.
 - Confirm results have `source=mft` metadata provenance.
+- Run Quick Scan on a FAT32 USB stick or camera card (FAT16/FAT12 too).
+- Confirm results carry the original names and folders, a `FAT32`/`FAT16` badge, and a `Modifié` date in the detail panel.
+- Run Quick Scan on a whole-disk image (`.img` from section 8) of a disk with several partitions.
+- Confirm paths start with `Partition N (FAT32)` / `Partition N (NTFS)` and that extraction recreates those folders.
 - Run Quick Scan on an unsupported source.
 - Confirm Lumina shows `Scan rapide non disponible pour cette source` and does not show fake results.
 
@@ -52,13 +56,37 @@ Use this checklist before distributing a build.
 - Confirm the folder is created if missing.
 - Confirm extracted files are written and the last folder is remembered.
 
-## 8. Logs
+## 8. Disk Imaging (old or fragile disk)
+
+Reference case: IDE disk (e.g. Maxtor 2001) behind a USB-to-SATA/IDE adapter.
+
+- Power the IDE disk with the adapter's 12 V brick (Molex); set the jumper to **Master**.
+- Listen: if the disk clicks or beeps, unplug immediately and do not image it.
+- Outils → **Créer une image disque**.
+- Confirm the disk is listed as `Disque physique N — … · USB`, even when Windows gave it no letter.
+- Confirm the system disk is labelled `DISQUE SYSTÈME` and asks for confirmation.
+- Choose an image path on the source disk's own letter: confirm it is refused.
+- Choose an image path on another disk and start.
+- Confirm the sector map fills green, the speed is plausible (≈ 15–40 Mo/s for a 2001 IDE disk), and read errors appear in red/amber.
+- Click **Arrêter** mid-way, close Lumina, reopen, pick the same image: confirm **Reprendre** continues instead of restarting.
+- Unplug the adapter during a copy: confirm Lumina reports that the disk no longer answers (after at most 60 s) and that resuming works after replugging.
+- When finished, click **Analyser cette image**: confirm the scan-mode dialog opens on the image and the scan runs (native engine in `auto`).
+- Run **Scan Rapide** on the image first: the FAT32/NTFS partitions of the disk are read, files come back with their names and folders (deleted ones marked `DEL`).
+- Then run **Scan Complet**: confirm files already named by the filesystem are not listed a second time as `f0000xxx.jpg`.
+- Recover a few photos and a video: confirm they open, keep their folder tree, and that two files with the same name do not overwrite each other (`name (2).jpg`).
+- If the disk held camera videos from before ~2005 (`.MOV`, QuickTime): confirm Scan Complet lists them as `MOV` with integrity 100 and that the recovered files play in VLC. They must not also appear as hundreds of separate JPG frames.
+- Camera photos: the recovered JPGs must open in full (not only the small EXIF thumbnail at the top), and no tiny thumbnail JPG or `TIFF` file must appear next to each photo.
+- Noise: on a disk full of photos/music/ZIPs, Scan Complet must not list thousands of `MP3`, `AAC` or `EXE` files that do not open. Every `EXE`/`DLL` listed must be a real Windows program; pictures inside `.doc` files and `Thumbs.db` must not be listed one by one.
+- CLI equivalent: `python -m app.cli.main list-disks --physical`, then
+  `python -m app.cli.main image \\.\PhysicalDrive1 D:\maxtor.img`.
+
+## 9. Logs
 
 - Open `logs/lumina.log`.
 - Confirm scan engine, source, destination, recovered counts, and errors are logged.
 - Confirm the app still launches if `logs` is temporarily read-only or unavailable.
 
-## 9. Packaging
+## 10. Packaging
 
 - Confirm `dist/Lumina.exe` exists.
 - Confirm the bundle includes:

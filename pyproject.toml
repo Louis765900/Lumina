@@ -1,8 +1,17 @@
 [project]
 name = "lumina"
-version = "2.0.0rc1"
+dynamic = ["version"]
 description = "Lumina — Data Recovery for Windows"
 requires-python = ">=3.11"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
+readme = "README.md"
+classifiers = [
+    "Operating System :: Microsoft :: Windows",
+    "Programming Language :: Python :: 3",
+    "Environment :: X11 Applications :: Qt",
+    "Topic :: System :: Recovery Tools",
+]
 dependencies = [
     "PyQt6>=6.6.0",
     "psutil>=5.9.0",
@@ -10,6 +19,24 @@ dependencies = [
 
 [project.scripts]
 lumina = "app.cli.main:main"
+
+[project.urls]
+Homepage = "https://github.com/Louis765900/Lumina"
+Changelog = "https://github.com/Louis765900/Lumina/blob/main/CHANGELOG.md"
+Issues = "https://github.com/Louis765900/Lumina/issues"
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.dynamic]
+version = {attr = "app.core.version.VERSION"}
+
+[tool.setuptools.packages.find]
+include = ["app", "app.*"]
+
+[tool.setuptools.package-data]
+"*" = ["*.qss", "*.png", "*.svg"]
 
 [project.optional-dependencies]
 windows = [
