@@ -1160,18 +1160,21 @@ class FAT32Parser(BaseFSParser):
         count = 0
         done = 0
         last_pct = 0
-        stack: list[tuple[int, str, bool]] = [(cluster, path_prefix, False)]
+        # (cluster, path, entry deleted: chain gone, inside a deleted folder)
+        stack: list[tuple[int, str, bool, bool]] = [(cluster, path_prefix, False, False)]
         while stack:
             if stop_flag():
                 break
-            clus, prefix, deleted = stack.pop()
+            clus, prefix, deleted, in_deleted = stack.pop()
             is_fixed_root = clus == 0 and bool(self._root_dir_size)
             if not is_fixed_root:
                 if clus < 2 or clus > self._max_cluster or clus in visited:
                     continue
                 visited.add(clus)
             blocks = self._dir_blocks(clus, deleted)
-            count += self._parse_entries(blocks, prefix, stop_flag, file_found_cb, stack, visited)
+            count += self._parse_entries(
+                blocks, prefix, stop_flag, file_found_cb, stack, visited, deleted or in_deleted
+            )
             done += 1
             if progress_cb is not None:
                 pct = min(99, done * 100 // (done + len(stack) + 1))
@@ -1186,12 +1189,13 @@ class FAT32Parser(BaseFSParser):
         path_prefix: str,
         stop_flag: Callable[[], bool],
         file_found_cb: Callable[[dict], None],
-        stack: list[tuple[int, str, bool]],
+        stack: list[tuple[int, str, bool, bool]],
         visited: set[int],
+        in_deleted: bool = False,
     ) -> int:
         count = 0
         lfn: list[tuple[int, int, str]] = []  # (ordinal, checksum, text) in disk order
-        subdirs: list[tuple[int, str, bool]] = []
+        subdirs: list[tuple[int, str, bool, bool]] = []
         ended = False
         for raw in blocks:
             if ended:
@@ -1241,11 +1245,13 @@ class FAT32Parser(BaseFSParser):
                         ):
                             continue  # reused since: walking it would invent files
                         child = path_prefix.rstrip("/") + "/" + name + "/"
-                        subdirs.append((start_cluster, child, is_deleted))
+                        subdirs.append((start_cluster, child, is_deleted, in_deleted))
                     continue
 
                 info = self._file_info(entry, name, path_prefix, start_cluster, hi, is_deleted)
                 if info is not None:
+                    if in_deleted:
+                        info["deleted"] = True  # its folder is gone, so is the file
                     file_found_cb(info)
                     count += 1
 

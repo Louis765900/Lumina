@@ -587,6 +587,22 @@ class TestFatRecords:
         assert info["mft_path"] == "/Vieux dossier/photo de classe.jpg"
         assert _read_back(fd, info) == payload
 
+    def test_files_in_deleted_directory_are_deleted(self, image):
+        """Entries left unmarked inside a deleted folder (and its subfolders)."""
+        vol = FatVolume(32)
+        folder = vol.mkdir(vol.root, "Vieux dossier")
+        inner = vol.mkdir(folder, "Sous dossier")
+        vol.add_file(folder, "a.jpg", _jpeg(900, 16))
+        vol.add_file(inner, "b.jpg", _jpeg(900, 17))
+        vol.add_file(vol.root, "garde.jpg", _jpeg(900, 18))
+        vol.delete_dir(vol.root, folder)
+        _, found = self._parse(image, vol)
+        assert found["a.jpg"].get("deleted") is True
+        assert found["b.jpg"]["mft_path"] == "/Vieux dossier/Sous dossier/b.jpg"
+        assert found["b.jpg"].get("deleted") is True
+        assert found["b.jpg"]["integrity"] == 85  # its chain is intact
+        assert "deleted" not in found["garde.jpg"]
+
     def test_reused_deleted_directory_is_skipped(self, image):
         vol = FatVolume(32)
         folder = vol.mkdir(vol.root, "Vieux dossier")
