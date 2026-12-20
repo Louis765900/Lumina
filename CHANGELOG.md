@@ -16,6 +16,11 @@ numéros de version suivent [Semantic Versioning](https://semver.org/lang/fr/).
 
 ### Corrigé
 
+- Lumina ne gèle plus au démarrage quand un vieux disque ne répond pas :
+  l'écran « Partitions » interrogeait chaque lecteur dans la fenêtre
+  principale. Les journaux (`logs/` à côté de `Lumina.exe`) étaient écrits
+  dans un dossier temporaire effacé à la fermeture ; ils restent maintenant à
+  côté du programme, avec les étapes du démarrage et les plantages.
 - Un disque qui ne répond pas (vieux disque, système de fichiers abîmé) ne
   bloque plus la liste des disques. Chaque lecteur est interrogé avec un délai
   maximum ; un volume muet apparaît « ne répond pas » au lieu de tout figer, et

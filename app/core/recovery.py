@@ -7,10 +7,10 @@ from dataclasses import dataclass
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
+from app.core.platform import app_dir
 from app.core.settings import load_settings, save_settings
 
-_ROOT = Path(__file__).resolve().parents[2]
-_DEFAULT_LOG_DIR = _ROOT / "logs"
+_DEFAULT_LOG_DIR = Path(app_dir()) / "logs"
 _LOG_FORMAT = "%(asctime)s [%(levelname)s] %(name)s: %(message)s"
 _MAX_LOG_BYTES = 5 * 1024 * 1024
 

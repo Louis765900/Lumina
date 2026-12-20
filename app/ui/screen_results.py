@@ -47,6 +47,7 @@ from PyQt6.QtWidgets import (
 )
 
 from app.core.extraction import iter_file_bytes, plan_reads, recovery_relpath, unique_path
+from app.core.platform import app_dir
 from app.core.recovery import (
     default_recovery_dir,
     ensure_lumina_log,
@@ -84,10 +85,7 @@ from app.ui.palette import (
     WARN as _WARN,
 )
 
-_HISTORY_PATH = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-    "logs", "history.json",
-)
+_HISTORY_PATH = os.path.join(app_dir(), "logs", "history.json")
 
 # ── Logger ───────────────────────────────────────────────────────────────────
 _log = logging.getLogger("lumina.recovery")

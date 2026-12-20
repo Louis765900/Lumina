@@ -1,9 +1,12 @@
 """
 Lumina — Ecran 4 : Gestion des partitions (style Windows 98)
-Affiche les partitions detectees via psutil et des outils de gestion.
+Affiche les partitions detectees (DiskDetector, en arriere-plan) et des outils
+de gestion. Aucune requete disque dans le thread de l'interface : un vieux
+disque qui ne repond pas bloquait tout Lumina au demarrage.
 """
 
-import psutil
+from dataclasses import dataclass
+
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
     QDialog,
@@ -16,6 +19,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from app.ui.disk_refresh import DiskListWorker
 from app.ui.palette import (
     ACCENT as _ACCENT,
 )
@@ -70,6 +74,39 @@ def _section_hdr(title: str) -> QWidget:
 #  Ligne de partition
 # ═══════════════════════════════════════════════════════════════════════════════
 
+@dataclass
+class _Part:
+    device: str
+    mountpoint: str
+    fstype: str
+    opts: str
+    total: int
+    used: int
+    responding: bool = True
+
+    @property
+    def free(self) -> int:
+        return max(0, self.total - self.used)
+
+    @property
+    def percent(self) -> float:
+        return (self.used / self.total * 100) if self.total > 0 else 0.0
+
+    @classmethod
+    def from_disk(cls, d: dict) -> "_Part":
+        device = str(d.get("device") or "")
+        mount = str(d.get("mountpoint") or (device + "\\" if device.endswith(":") else device))
+        return cls(
+            device=device,
+            mountpoint=mount,
+            fstype=str(d.get("fs") or ""),
+            opts="amovible" if d.get("interface") == "USB" else "fixe",
+            total=int(d.get("size_bytes") or 0),
+            used=int(d.get("used_bytes") or 0),
+            responding=d.get("responding") is not False,
+        )
+
+
 class _PartRow(QFrame):
     def __init__(self, part, parent=None):
         super().__init__(parent)
@@ -114,13 +151,16 @@ class _PartRow(QFrame):
         col.addWidget(m)
         lay.addLayout(col, stretch=1)
 
-        try:
-            usage   = psutil.disk_usage(part.mountpoint)
-            sz_txt  = f"{_fmt_gb(usage.total)}  |  {_fmt_gb(usage.free)} libres"
-            pct     = usage.percent
+        if not part.responding:
+            sz_txt  = "Ne répond pas"
+            pct_txt = "—"
+            pct_col = _ERR
+        elif part.total > 0:
+            sz_txt  = f"{_fmt_gb(part.total)}  |  {_fmt_gb(part.free)} libres"
+            pct     = part.percent
             pct_col = _ERR if pct > 90 else (_WARN if pct > 75 else _OK)
             pct_txt = f"{pct:.0f}%"
-        except (PermissionError, OSError):
+        else:
             sz_txt  = "Acces refuse"
             pct_txt = "—"
             pct_col = "#808080"
@@ -179,13 +219,14 @@ class _PartDetailDialog(QDialog):
         )
         root.addWidget(sep)
 
-        try:
-            usage = psutil.disk_usage(part.mountpoint)
-            total_str = _fmt_gb(usage.total)
-            used_str  = _fmt_gb(usage.used)
-            free_str  = _fmt_gb(usage.free)
-            pct_str   = f"{usage.percent:.1f}%"
-        except (PermissionError, OSError):
+        if not part.responding:
+            total_str = used_str = free_str = pct_str = "Ne répond pas"
+        elif part.total > 0:
+            total_str = _fmt_gb(part.total)
+            used_str  = _fmt_gb(part.used)
+            free_str  = _fmt_gb(part.free)
+            pct_str   = f"{part.percent:.1f}%"
+        else:
             total_str = used_str = free_str = pct_str = "Acces refuse"
 
         rows = [
@@ -281,14 +322,28 @@ class PartitionsScreen(QWidget):
         lay.setAlignment(Qt.AlignmentFlag.AlignTop)
 
         lay.addWidget(_section_hdr("Partitions detectees"))
-        try:
-            for part in psutil.disk_partitions(all=False):
-                lay.addWidget(_PartRow(part))
-        except Exception:
-            e = QLabel("Impossible de lister les partitions.")
-            e.setStyleSheet(f"color: {_ERR}; font-size: 12px; background: transparent;")
-            lay.addWidget(e)
+        self._parts_lay = QVBoxLayout()
+        self._parts_lay.setSpacing(10)
+        lay.addLayout(self._parts_lay)
+        self._parts_msg = QLabel("Recherche des partitions…")
+        self._parts_msg.setStyleSheet(f"color: {_SUB}; font-size: 12px; background: transparent;")
+        self._parts_lay.addWidget(self._parts_msg)
+        self._disk_worker: DiskListWorker | None = DiskListWorker(self)
+        self._disk_worker.loaded.connect(self._on_parts_loaded)
+        self._disk_worker.finished.connect(self._disk_worker.deleteLater)
+        self._disk_worker.start()
 
         lay.addStretch()
         scroll.setWidget(cw)
         root.addWidget(scroll, stretch=1)
+
+    def _on_parts_loaded(self, disks: list, error: str) -> None:
+        self._disk_worker = None
+        parts = [_Part.from_disk(d) for d in disks if d.get("kind", "logical") == "logical"]
+        if not parts:
+            self._parts_msg.setText("Impossible de lister les partitions.")
+            self._parts_msg.setStyleSheet(f"color: {_ERR}; font-size: 12px; background: transparent;")
+            return
+        self._parts_msg.hide()
+        for part in parts:
+            self._parts_lay.addWidget(_PartRow(part))

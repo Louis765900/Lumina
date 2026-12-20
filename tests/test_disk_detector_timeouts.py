@@ -109,3 +109,37 @@ def test_unmapped_letters_mark_letterless_disks_unknown():
 def test_all_letters_mapped_means_known():
     payload = {"disks": [{"Index": 1, "Model": "X", "Size": 1}], "partitions": [], "system": None}
     assert dd.parse_windows_physical(payload)[0]["letters_known"] is True
+
+
+def test_partitions_screen_never_queries_disks_on_ui_thread(qapp, monkeypatch):
+    """A disk that never answers must not freeze Lumina's start-up."""
+    pytest.importorskip("PyQt6.QtWidgets")
+    from PyQt6.QtTest import QTest
+
+    from app.ui import screen_partitions
+
+    release = threading.Event()
+    ui_thread = threading.get_ident()
+    calls = []
+
+    def slow_list():
+        calls.append(threading.get_ident())
+        release.wait(5)
+        return [{"device": "C:", "size_bytes": 100, "used_bytes": 40, "fs": "NTFS",
+                 "kind": "logical", "responding": True},
+                {"device": "K:", "size_bytes": 0, "used_bytes": 0, "fs": "",
+                 "kind": "logical", "responding": False}]
+
+    monkeypatch.setattr(dd.DiskDetector, "list_disks", staticmethod(slow_list))
+    t0 = time.monotonic()
+    screen = screen_partitions.PartitionsScreen()
+    assert time.monotonic() - t0 < 1.0
+    release.set()
+    for _ in range(40):
+        QTest.qWait(50)
+        if screen.findChildren(screen_partitions._PartRow):
+            break
+    rows = screen.findChildren(screen_partitions._PartRow)
+    assert len(rows) == 2
+    assert calls and ui_thread not in calls
+    screen.deleteLater()

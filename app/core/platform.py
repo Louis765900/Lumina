@@ -108,14 +108,21 @@ def settings_dir() -> str:
         return os.path.join(xdg, "lumina")
 
 
+def app_dir() -> str:
+    """
+    Folder that holds ``logs/`` on Windows: the folder of ``Lumina.exe`` when
+    frozen, the project root otherwise. A one-file executable runs from a
+    temporary folder deleted on exit, so ``__file__`` must not be used there.
+    """
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(os.path.abspath(sys.executable))
+    return os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
 def log_dir() -> str:
     """Return the platform-appropriate directory for Lumina logs."""
     if PLATFORM == "win32":
-        # Relative to executable (existing behaviour)
-        return os.path.join(
-            os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-            "logs",
-        )
+        return os.path.join(app_dir(), "logs")
     elif PLATFORM == "darwin":
         return os.path.join(
             os.path.expanduser("~"), "Library", "Logs", "Lumina"

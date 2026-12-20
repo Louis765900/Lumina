@@ -21,6 +21,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from app.core.platform import app_dir
 from app.core.recovery import ensure_lumina_log
 from app.modules import is_module_enabled
 from app.ui.palette import (
@@ -500,7 +501,7 @@ class _ToolCard(QFrame):
 
 ensure_lumina_log()
 _log = logging.getLogger("lumina.recovery")
-_LOGS_DIR = pathlib.Path(__file__).parent.parent.parent / "logs"
+_LOGS_DIR = pathlib.Path(app_dir()) / "logs"
 
 
 class ToolsScreen(QWidget):

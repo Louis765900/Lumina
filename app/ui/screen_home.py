@@ -26,6 +26,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from app.core.platform import app_dir
 from app.ui.disk_refresh import DiskListWorker
 from app.ui.palette import (
     ACCENT as _ACCENT,
@@ -60,10 +61,7 @@ _SURFACE = "#FFFFFF"
 _LINE = "#D0D5DD"
 _FONT = "'Segoe UI', Arial"
 
-_HISTORY_PATH = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-    "logs", "history.json",
-)
+_HISTORY_PATH = os.path.join(app_dir(), "logs", "history.json")
 
 # Icones par type de disque
 _DTYPE_ICONS = {
