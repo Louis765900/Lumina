@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import sys
 
 import pytest
@@ -90,14 +89,15 @@ def test_automount_state_is_readable_on_windows():
 # ── Imaging dialog ───────────────────────────────────────────────────────────
 
 qtwidgets = pytest.importorskip("PyQt6.QtWidgets")
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
 @pytest.fixture
-def dialog(monkeypatch, tmp_path):
+def dialog(monkeypatch, qapp):
+    # The shared qapp fixture (conftest) keeps the session's Qt platform:
+    # forcing "offscreen" here would change it for every later UI test.
     from app.ui import imaging_dialog as mod
 
-    app = qtwidgets.QApplication.instance() or qtwidgets.QApplication([])
+    app = qapp
     monkeypatch.setattr(mod.mount_guard, "supported", lambda: True)
     monkeypatch.setattr(mod._ListWorker, "start", lambda self: None)
     dlg = mod.ImagingDialog()
