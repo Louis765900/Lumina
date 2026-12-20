@@ -66,12 +66,19 @@ def to_raw_device(device: str) -> str:
     Windows: "C:" -> "\\\\.\\C:"
     Linux:   "/dev/sda" -> "/dev/sda" (unchanged)
     macOS:   "/dev/disk0" -> "/dev/rdisk0" (raw character device)
+
+    A regular file (a disk image) is returned unchanged on every platform:
+    "D:\\images\\maxtor.img" must not become the whole D: volume.
     """
     dev = device.strip()
+    if os.path.isfile(dev):
+        return dev
     if PLATFORM == "win32":
         if dev.startswith("\\\\.\\") or dev.startswith("\\\\?\\"):
             return dev
         if len(dev) >= 2 and dev[1] == ":":
+            if dev[2:] not in ("", "\\", "/"):
+                raise ValueError(f"Not a drive or an existing image file: {dev!r}")
             return f"\\\\.\\{dev[0].upper()}:"
         if dev.startswith("\\\\"):
             return dev

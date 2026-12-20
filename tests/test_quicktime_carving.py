@@ -126,7 +126,7 @@ class TestClassicQuickTime:
         src = tmp_path / "img.bin"
         src.write_bytes(_pad() + mov + _pad())
         (hit,) = _movs(FileCarver().scan(str(src)))
-        fd = os.open(src, os.O_RDONLY)
+        fd = os.open(src, os.O_RDONLY | getattr(os, "O_BINARY", 0))
         try:
             ranges, _keep = plan_reads(hit)
             assert b"".join(iter_file_bytes(fd, ranges)) == mov
