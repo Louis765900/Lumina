@@ -14,6 +14,8 @@ full logging to logs/lumina.log.
 
 from __future__ import annotations
 
+import bisect
+import contextlib
 import importlib
 import logging
 import os
@@ -337,6 +339,86 @@ SIGNATURES: dict[str, list[tuple[bytes, bytes | None]]] = {
 }
 
 
+# ── Claimed ranges (container contents) ──────────────────────────────────────
+class ClaimSet:
+    """
+    Byte ranges already attributed to a verified container (AVI, ASF, MPEG-PS).
+    Signatures found inside such a range are not separate files: an MJPEG AVI
+    holds one JPEG per frame, an MPEG file one pack header every 2 KB.
+    """
+
+    def __init__(self) -> None:
+        self._starts: list[int] = []
+        self._ends: list[int] = []
+
+    def add(self, start: int, end: int) -> None:
+        if end <= start:
+            return
+        i = bisect.bisect_right(self._starts, start)
+        # Merge with the previous range if they touch.
+        if i > 0 and self._ends[i - 1] >= start:
+            i -= 1
+            start = self._starts[i]
+            end = max(end, self._ends[i])
+            del self._starts[i]
+            del self._ends[i]
+        while i < len(self._starts) and self._starts[i] <= end:
+            end = max(end, self._ends[i])
+            del self._starts[i]
+            del self._ends[i]
+        self._starts.insert(i, start)
+        self._ends.insert(i, end)
+
+    def contains(self, offset: int) -> bool:
+        i = bisect.bisect_right(self._starts, offset) - 1
+        return i >= 0 and offset < self._ends[i]
+
+    def __len__(self) -> int:
+        return len(self._starts)
+
+
+class _LookaheadReader:
+    """
+    Second read-only handle on the scanned device, used by container plugins
+    to read past the current block without moving the scanner's position.
+    Reads are rounded to 512-byte sectors (required for Windows raw devices);
+    any read error simply returns the bytes obtained so far.
+    """
+
+    _SECTOR = 512
+
+    def __init__(self, device: str) -> None:
+        self._device = device
+        self._fd: int | None = None
+        self._failed = False
+
+    def read_at(self, offset: int, length: int) -> bytes:
+        if self._failed or length <= 0 or offset < 0:
+            return b""
+        if self._fd is None:
+            try:
+                self._fd = os.open(self._device, os.O_RDONLY | getattr(os, "O_BINARY", 0))
+            except OSError as exc:
+                _log.debug("Lookahead open failed on %s: %s", self._device, exc)
+                self._failed = True
+                return b""
+        base = offset - offset % self._SECTOR
+        skip = offset - base
+        want = -(-(skip + length) // self._SECTOR) * self._SECTOR
+        try:
+            os.lseek(self._fd, base, os.SEEK_SET)
+            chunk = os.read(self._fd, want)
+        except OSError:
+            return b""
+        return chunk[skip: skip + length]
+
+    def close(self) -> None:
+        if self._fd is not None:
+            with contextlib.suppress(OSError):
+                os.close(self._fd)
+            self._fd = None
+
+
 # ── RIFF sub-type discrimination ──────────────────────────────────────────────
 def _riff_ext(data: bytes, idx: int) -> str:
     """Return specific extension based on RIFF sub-type at idx."""
@@ -510,6 +592,8 @@ class FileCarver:
         counter: dict[str, int],
         dedup_check: Callable[..., Any] | None = None,
         source: str = "carver",
+        read_at: Callable[[int, int], bytes] | None = None,
+        claims: ClaimSet | None = None,
     ) -> tuple[dict | None, str | None]:
         """
         Validate and convert a signature candidate into Lumina's file_info dict.
@@ -517,6 +601,12 @@ class FileCarver:
         This is shared by the Python regex scanner and the Rust native candidate
         pipeline so MIME validation, extension refinement, size estimation, ftyp
         offset correction, and dedup semantics stay identical.
+
+        read_at: optional ``(abs_offset, length) -> bytes`` used by container
+            plugins to measure files larger than `data`.
+        claims: optional :class:`ClaimSet`; candidates inside a verified
+            container are dropped ("contained") and verified containers are
+            added to it.
         """
         entry = self._signature_id_map.get(signature_id)
         if entry is None:
@@ -526,6 +616,12 @@ class FileCarver:
         idx = candidate_offset - data_base_offset
         if idx < 0 or idx + len(header) > len(data) or data[idx: idx + len(header)] != header:
             return None, "mismatch"
+
+        if claims is not None and claims.contains(candidate_offset):
+            return None, "contained"
+
+        exact_size: int | None = None
+        claim = False
 
         if plugin is not None:
             ext = plugin.refine_extension(data, idx)
@@ -539,7 +635,18 @@ class FileCarver:
                 )
                 return None, "reject"
 
-            size_kb, integrity = plugin.estimate_size(data, idx, footer)
+            measured = None
+            try:
+                measured = plugin.measure(data, idx, footer, read_at, candidate_offset)
+            except Exception as exc:
+                _log.debug("measure() failed for %s @ %d: %s", ext, candidate_offset, exc)
+            if measured is not None and measured.size_bytes > 0:
+                exact_size = int(measured.size_bytes)
+                size_kb = max(1, -(-exact_size // 1024))
+                integrity = int(measured.integrity)
+                claim = bool(measured.claims)
+            else:
+                size_kb, integrity = plugin.estimate_size(data, idx, footer)
         else:
             # ── Legacy format validation before size estimation ────────────
             if header == b"MZ":
@@ -584,8 +691,11 @@ class FileCarver:
             except Exception as exc:
                 _log.debug("dedup_check raised: %s — treating as non-dup.", exc)
 
+        if claims is not None and claim and exact_size:
+            claims.add(abs_offset, abs_offset + exact_size)
+
         counter[ext] = counter.get(ext, 0) + 1
-        return {
+        info: dict[str, Any] = {
             "name":      f"recovered_{ext.lstrip('.')}_{counter[ext]:04d}{ext}",
             "type":      ext.upper().lstrip("."),
             "offset":    abs_offset,
@@ -593,7 +703,10 @@ class FileCarver:
             "device":    device,
             "integrity": integrity,
             "source":    source,
-        }, None
+        }
+        if exact_size:
+            info["size_bytes"] = exact_size
+        return info, None
 
     # ── Scan ──────────────────────────────────────────────────────────────────
     def scan(
@@ -632,6 +745,9 @@ class FileCarver:
 
         skip_count    = 0
         reject_count  = 0
+        contained_count = 0
+        lookahead = _LookaheadReader(device)
+        claims = ClaimSet()
 
         try:
             total_bytes = max_bytes or self._get_device_size(device)
@@ -703,12 +819,16 @@ class FileCarver:
                         counter=counter,
                         dedup_check=dedup_check,
                         source="carver",
+                        read_at=lookahead.read_at,
+                        claims=claims,
                     )
                     if file_info is None:
                         if reason == "reject":
                             reject_count += 1
                         elif reason == "dedup":
                             dedup_count += 1
+                        elif reason == "contained":
+                            contained_count += 1
                         continue
 
                     found.append(file_info)
@@ -737,13 +857,15 @@ class FileCarver:
 
         finally:
             os.close(fd)
+            lookahead.close()
 
         if progress_cb:
             progress_cb(100)
 
         _log.info(
-            "Scan complete: %d file(s) found, %d sector(s) skipped, %d candidate(s) rejected, %d deduplicated vs FS metadata.",
-            len(found), skip_count, reject_count, dedup_count,
+            "Scan complete: %d file(s) found, %d sector(s) skipped, %d candidate(s) rejected, "
+            "%d deduplicated vs FS metadata, %d inside recovered containers.",
+            len(found), skip_count, reject_count, dedup_count, contained_count,
         )
         return found
 

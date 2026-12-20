@@ -390,6 +390,9 @@ def _recover_files(
             try:
                 os.lseek(fd, offset, os.SEEK_SET)
                 data = os.read(fd, min(size, 500 * 1024 * 1024))
+                exact = int(fi.get("size_bytes") or 0)
+                if 0 < exact < len(data):
+                    data = data[:exact]
                 if compute_hash:
                     h = hashlib.sha256(data).hexdigest()
                     fi["sha256"] = h

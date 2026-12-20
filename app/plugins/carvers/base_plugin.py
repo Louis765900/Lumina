@@ -15,6 +15,8 @@ Integrity score conventions emitted by plugins:
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Callable
+from typing import NamedTuple
 
 
 class BaseCarverPlugin(ABC):
@@ -75,3 +77,33 @@ class BaseCarverPlugin(ABC):
                 size_bytes = end - start + len(footer)
                 return max(1, size_bytes // 1024), 100
         return self.default_size_kb, 75
+
+    def measure(
+        self,
+        data: bytes,
+        start: int,
+        footer: bytes | None,
+        read_at: Callable[[int, int], bytes] | None,
+        abs_offset: int,
+    ) -> Measurement | None:
+        """
+        Exact sizing for formats that record their own length or can be walked.
+
+        `read_at(abs_offset, length)` reads beyond the in-memory block (it may
+        be None, or return short data at end of device / on bad sectors).
+        Return None to fall back to :meth:`estimate_size`.
+        """
+        return None
+
+
+class Measurement(NamedTuple):
+    """Exact size found by :meth:`BaseCarverPlugin.measure`.
+
+    `claims` = the whole byte range was verified structurally; the scanner
+    then ignores other signatures found inside it (e.g. the JPEG frames of
+    an MJPEG AVI, or the thousands of pack headers of an MPEG file).
+    """
+
+    size_bytes: int
+    integrity: int
+    claims: bool = False

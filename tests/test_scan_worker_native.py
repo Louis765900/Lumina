@@ -28,6 +28,8 @@ class FakeCarver:
         counter: dict[str, int],
         dedup_check=None,
         source: str = "carver",
+        read_at=None,
+        claims=None,
     ) -> tuple[dict | None, str | None]:
         self.build_calls += 1
         if signature_id != "abc_414243" or b"ABC" not in data:

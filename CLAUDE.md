@@ -1017,6 +1017,31 @@ native engine accepts).
 - **Known follow-ups**: FAT32/exFAT/ext4 parsers do not read the MBR, so on a whole-disk image only NTFS gets filesystem enumeration (others fall back to carving); not yet tested on real Windows hardware.
 - **Test result**: 396 passed, 1 skipped (non-PyQt-event-loop suite).
 
+### Objectif 19 — Exact video/bitmap sizing + container claims
+
+Before: sizes for footerless formats came from per-type guesses bounded by the
+next signature *inside the current 512 KB block*. Measured on synthetic files:
+a 2.3 MB camera MJPEG AVI → 19 KB (+120 fake JPGs from its frames); a 2.3 MB
+MPEG-2 → 1,280 files of 2 KB; a 1.4 MB WMV → 200 MB; a 900 KB BMP → 5 MB.
+
+- **Plugin API**: [base_plugin.py](app/plugins/carvers/base_plugin.py) gains `measure(data, start, footer, read_at, abs_offset) -> Measurement | None` (`size_bytes`, `integrity`, `claims`). Default `None` keeps `estimate_size()`.
+- **Added**: [_source_view.py](app/plugins/carvers/_source_view.py) — `SourceView`, serves bytes from the block or via `read_at` (1 MiB cached windows; short reads = structure ends). Underscore name → skipped by the plugin loader.
+- **New plugins**:
+  - [riff_plugin.py](app/plugins/carvers/riff_plugin.py) — AVI/WAV/WebP/VideoCD `.dat` (CDXA)/MIDI/ANI. Size = RIFF size + 8, verified by walking top-level chunks; OpenDML `RIFF AVIX` blocks appended; unfinalised recordings (size 0) keep the walked chunks (integrity 70). Unknown RIFF forms are now rejected (were `.bin`).
+  - [asf_plugin.py](app/plugins/carvers/asf_plugin.py) — WMV/WMA: File Properties size cross-checked with Header + Data + index objects; broadcast files use header + data + index; `.wma` when only audio streams are declared.
+  - [mpeg_plugin.py](app/plugins/carvers/mpeg_plugin.py) — MPEG-1/2 program streams walked pack by pack (marker bits validated) to `00 00 01 B9` (100) or to the break (75); `.vob` detected from the DVD NAV pack; elementary `00 00 01 B3` streams to `00 00 01 B7` (≤ 64 MB search), extension `.m2v`.
+  - [bmp_plugin.py](app/plugins/carvers/bmp_plugin.py) — full DIB header validation; size recomputed from width × height × bpp and cross-checked with the declared size (often 0).
+- **Modified**: [file_carver.py](app/core/file_carver.py)
+  - `ClaimSet`: byte ranges of verified containers. Candidates inside a claimed range are dropped with reason `"contained"` before any work (MJPEG frames, MPEG packs, nested sequence headers, BMP-looking bytes in WMV data).
+  - `_LookaheadReader`: second read-only fd for `read_at`, reads rounded to 512-byte sectors (Windows raw devices refuse unaligned reads).
+  - `build_file_info_from_candidate(..., read_at=None, claims=None)`; measured files carry `size_bytes`; `size_kb` is rounded **up**.
+- **Modified**: [scan_worker.py](app/workers/scan_worker.py) — native path passes a file-backed `read_at` and a per-scan `ClaimSet`; each native batch is sorted by offset so a container is seen before its contents.
+- **Modified**: extraction ([screen_results.py](app/ui/screen_results.py), [cli/main.py](app/cli/main.py)) — still reads whole KB (alignment), output trimmed to `size_bytes`; "partial" now means fewer bytes than the exact size.
+- **Tests**: [tests/test_video_sizing.py](tests/test_video_sizing.py) — 26 tests with synthetic files larger than the 512 KB block (MJPEG AVI, OpenDML, unfinalised/truncated AVI, WAV, VideoCD, WMV/WMA/broadcast ASF, MPEG-1/2 PS, ES, BMP, ClaimSet, lookahead alignment, native window + read_at). Disabling `ClaimSet` makes the AVI report 120 extra JPGs and the MPEG 1,279 extra files. `tests/test_scan_worker_native.py` fake carver accepts the new kwargs.
+- **Verified**: Rust helper rebuilt, `test_native_parity` passes; an end-to-end native `ScanWorker` scan of an image holding AVI + MPEG + WMV + JPEG returns exactly 4 files, all exact, integrity 100.
+- **Known follow-ups**: QuickTime `.mov` files without `ftyp` (pre-2005 cameras starting with `mdat`/`moov`) are still not detected; `MAX_FILE_CAP`/legacy guesses remain for formats without a plugin (FLV, MKV, TIFF…).
+- **Test result**: 422 passed, 1 skipped.
+
 ### Update policy
 
 Append a new section to this changelog **every time a major implementation is finished**. Keep each entry to: what was added, files touched, key architectural decisions validated.

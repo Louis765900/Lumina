@@ -530,6 +530,10 @@ class _ExtractionWorker(QThread):
             dev = f"\\\\.\\{dev[0].upper()}:"
 
         raw_size = max(0, int(size_kb) * 1024)
+        # Reads stay in whole KB (raw devices need sector-aligned sizes);
+        # the output is cut to the exact size when the carver measured it.
+        exact = int(info.get("size_bytes") or 0)
+        keep = exact if 0 < exact <= raw_size else raw_size
 
         # Streaming read + incremental SHA-256 — single disk pass, bounded RAM.
         sha = hashlib.sha256()
@@ -548,19 +552,20 @@ class _ExtractionWorker(QThread):
                         chunk = os.read(fd, min(self._CHUNK, remaining))
                         if not chunk:
                             break
+                        remaining -= len(chunk)
+                        chunk = chunk[: max(0, keep - written)]
                         out.write(chunk)
                         sha.update(chunk)
                         written += len(chunk)
-                        remaining -= len(chunk)
-                        if progress_cb and raw_size:
-                            progress_cb(min(100, int(written * 100 / raw_size)))
+                        if progress_cb and keep:
+                            progress_cb(min(100, int(written * 100 / keep)))
             except OSError as exc:
                 reason = (
                     "Espace insuffisant sur le disque de destination"
                     if exc.errno == errno.ENOSPC
                     else f"Erreur d'ecriture: {exc}"
                 )
-                self._mark_partial(info, dest_path, written, raw_size, reason)
+                self._mark_partial(info, dest_path, written, keep, reason)
                 raise
         finally:
             os.close(fd)
@@ -568,23 +573,23 @@ class _ExtractionWorker(QThread):
         info["sha256"]         = sha.hexdigest()
         info["extracted_name"] = os.path.basename(dest_path)
         info["extracted_size"] = written
-        info["expected_size"]  = raw_size
+        info["expected_size"]  = keep
         if cancelled:
-            self._mark_partial(info, dest_path, written, raw_size, "Extraction annulee")
+            self._mark_partial(info, dest_path, written, keep, "Extraction annulee")
             raise InterruptedError("cancelled")
-        if remaining > 0:
+        if written < keep:
             self._mark_partial(
                 info,
                 dest_path,
                 written,
-                raw_size,
+                keep,
                 "Source terminee avant la taille attendue",
             )
             _log.warning(
                 "Extraction partielle: %s (%d/%d bytes)",
                 info.get("name", "?"),
                 written,
-                raw_size,
+                keep,
             )
         elif progress_cb:
             progress_cb(100)
