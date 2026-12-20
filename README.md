@@ -21,7 +21,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Louis765900/Lumina/releases/latest"><b>⬇️ Télécharger pour Windows</b></a>
+  <a href="https://github.com/Louis765900/Lumina/releases"><b>⬇️ Télécharger pour Windows</b></a>
   &nbsp;·&nbsp;
   <a href="#-en-trois-étapes">Tutoriel</a>
   &nbsp;·&nbsp;
@@ -120,7 +120,8 @@ dossier d'origine quand le système de fichiers les connaît encore.
 
 ### Le plus simple : l'exécutable
 
-1. Téléchargez **`Lumina.exe`** depuis la [dernière version](https://github.com/Louis765900/Lumina/releases/latest).
+1. Téléchargez **`Lumina.exe`** depuis la [page des versions](https://github.com/Louis765900/Lumina/releases), dans la version la plus récente.
+   La 2.0.0-rc2 est une version de test : elle n'a pas encore été essayée sur assez de vrais disques pour être appelée finale.
 2. Lancez-le. Windows demande l'autorisation administrateur : c'est nécessaire pour lire un disque directement.
 3. L'exécutable n'est pas encore signé. Si Windows SmartScreen l'arrête, cliquez sur **Informations complémentaires**, puis **Exécuter quand même**.
    Vous pouvez vérifier le fichier avec l'empreinte SHA-256 publiée à côté.
@@ -251,6 +252,13 @@ Les rapports de bug, les idées et les pull requests sont les bienvenus. Voir
 Si Lumina vous a permis de retrouver des fichiers, dites-le dans une
 [discussion ou une issue](https://github.com/Louis765900/Lumina/issues) : c'est la
 meilleure façon de savoir ce qui marche sur de vrais disques.
+
+## 📜 Licence
+
+Lumina est un logiciel libre, distribué sous la licence
+[GNU GPL version 3 ou ultérieure](LICENSE). Vous pouvez l'utiliser, l'étudier,
+le modifier et le redistribuer ; une version modifiée que vous distribuez doit
+rester sous la même licence, avec son code source.
 
 ## 🙏 Inspirations
 

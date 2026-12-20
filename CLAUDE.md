@@ -34,7 +34,7 @@ python -m PyInstaller lumina.spec --noconfirm
 
 **Lumina** is a Windows-only PyQt6 desktop app for data recovery. It requires Administrator rights to open raw disk devices (`\\.\C:`, `\\.\PhysicalDrive0`). A UAC re-launch is triggered automatically on startup if not elevated.
 
-Product version: **v2.0.0**. The only place it is written is `app/core/version.py`; `pyproject.toml` (dynamic version), the PyInstaller specs and the release workflow read it from there.
+Product version: **v2.0.0-rc2**. The only place it is written is `app/core/version.py`; `pyproject.toml` (dynamic version), the PyInstaller specs and the release workflow read it from there.
 
 ### Entry flow
 

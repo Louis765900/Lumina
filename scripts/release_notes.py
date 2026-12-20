@@ -60,7 +60,15 @@ def unwrap(markdown: str) -> str:
 
 
 def build_notes(version: str, changelog: str, sha256: str | None = None) -> str:
-    lines = [
+    lines = []
+    if "-" in version:
+        lines += [
+            "> [!NOTE]",
+            "> Version de test. Elle n'a pas encore été essayée sur assez de vrais disques "
+            "pour être appelée finale : vos retours sont les bienvenus dans les issues.",
+            "",
+        ]
+    lines += [
         "## Télécharger",
         "",
         "1. Téléchargez **`Lumina.exe`** ci-dessous (Windows 10 et 11, 64 bits).",

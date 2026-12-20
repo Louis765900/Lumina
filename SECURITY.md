@@ -4,7 +4,7 @@
 
 | Version | Corrections de sécurité |
 |---|---|
-| 2.x | ✅ |
+| 2.x (y compris les versions de test) | ✅ |
 | 1.x | ❌ |
 
 ## Signaler une faille

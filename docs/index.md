@@ -10,7 +10,7 @@ clé USB ou une carte SD. Il est gratuit, sans publicité ni abonnement, et son 
 est ouvert.
 
 <p align="center">
-  <a class="btn" href="https://github.com/Louis765900/Lumina/releases/latest">Télécharger pour Windows</a>
+  <a class="btn" href="https://github.com/Louis765900/Lumina/releases">Télécharger pour Windows</a>
   <a class="btn" href="https://github.com/Louis765900/Lumina">Voir le code</a>
 </p>
 
@@ -51,9 +51,9 @@ conservés quand c'est possible.
 
 ## Installer
 
-1. Téléchargez `Lumina.exe` depuis la [dernière version](https://github.com/Louis765900/Lumina/releases/latest).
+1. Téléchargez `Lumina.exe` depuis la [page des versions](https://github.com/Louis765900/Lumina/releases).
 2. Lancez-le et acceptez la demande administrateur (nécessaire pour lire un disque).
 3. Si Windows SmartScreen bloque l'exécutable, qui n'est pas encore signé : *Informations complémentaires* → *Exécuter quand même*.
 
-Le guide complet, la ligne de commande et la feuille de route sont sur la
+Lumina est un logiciel libre sous licence GNU GPL v3. Le guide complet, la ligne de commande et la feuille de route sont sur la
 [page GitHub du projet](https://github.com/Louis765900/Lumina#readme).

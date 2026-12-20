@@ -60,3 +60,14 @@ def test_unwrap_joins_wrapped_lines_only():
         "Intro on two lines.\n\n### Titre\n\n- item one continued\n- item two\n\n"
         "```\ncode\nkept\n```"
     )
+
+
+def test_prerelease_notes_say_so():
+    text = "## [2.0.0-rc2]\n\n- A\n\n## [2.0.0]\n\n- B\n"
+    assert "Version de test" in build_notes("2.0.0-rc2", text)
+    assert "Version de test" not in build_notes("2.0.0", text)
+
+
+def test_license_file_is_the_gpl_v3():
+    head = (ROOT / "LICENSE").read_text(encoding="utf-8")[:200]
+    assert "GNU GENERAL PUBLIC LICENSE" in head and "Version 3" in head

@@ -4,9 +4,10 @@ Les changements notables de Lumina sont listés ici, du plus récent au plus anc
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et les
 numéros de version suivent [Semantic Versioning](https://semver.org/lang/fr/).
 
-## [2.0.0] — non publiée
+## [2.0.0-rc2] — 2026-12-20
 
-La version qui vise un cas réel : récupérer les photos et vidéos d'un vieux
+Version de test de la 2.0.0, à essayer sur de vrais disques avant la version
+finale. Elle vise un cas réel : récupérer les photos et vidéos d'un vieux
 disque IDE de 2001 branché par un adaptateur USB.
 
 ### Ajouté
@@ -34,6 +35,7 @@ disque IDE de 2001 branché par un adaptateur USB.
 - **README illustré** : captures d'écran et animations produites par
   `scripts/make_screenshots.py` sur un disque de démonstration
   (`scripts/demo_disk.py`).
+- Licence **GNU GPL v3 ou ultérieure** (`LICENSE`).
 - Fichiers de projet : `CONTRIBUTING.md`, `SECURITY.md`, modèles d'issues et de
   pull requests, site GitHub Pages dans `docs/`.
 
@@ -85,5 +87,5 @@ disque IDE de 2001 branché par un adaptateur USB.
 - Première version : scan rapide NTFS, scan complet par signatures, assistant de
   premier lancement, garde-fous de récupération.
 
-[2.0.0]: https://github.com/Louis765900/Lumina/compare/v1.1.0...HEAD
+[2.0.0-rc2]: https://github.com/Louis765900/Lumina/compare/v1.1.0...v2.0.0-rc2
 [1.1.0]: https://github.com/Louis765900/Lumina/releases/tag/v1.1.0
