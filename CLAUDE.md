@@ -1042,6 +1042,32 @@ MPEG-2 → 1,280 files of 2 KB; a 1.4 MB WMV → 200 MB; a 900 KB BMP → 5 MB.
 - **Known follow-ups**: QuickTime `.mov` files without `ftyp` (pre-2005 cameras starting with `mdat`/`moov`) are still not detected; `MAX_FILE_CAP`/legacy guesses remain for formats without a plugin (FLV, MKV, TIFF…).
 - **Test result**: 422 passed, 1 skipped.
 
+### Objectif 20 — Whole-disk images: partitions + FAT12/16/32 recovery with original names
+
+Before: every FS parser read its volume at offset 0. On a whole-disk image (or
+`\\.\PhysicalDriveN`) only the first NTFS partition was found; FAT32 fell
+back to carving, so files lost their names and folders. Extraction read one
+contiguous block from `offset`, so fragmented files came out corrupted, and
+sizes were rounded down to the KiB.
+
+- **Partitions** ([fs_parser.py](app/core/fs_parser.py)): `read_partition_table(fd)` — MBR primaries, logical partitions through the EBR chain, GPT (512 and 4096-byte sectors). A volume boot sector is not taken for an MBR (status bytes checked).
+- **`BaseFSParser(raw_device, fd, base_offset=0)`**: one `_read_raw()` for all parsers, shifted by `base_offset` and widened to whole 512-byte sectors (`read_aligned`, required by Windows raw devices). The six duplicated readers are gone.
+- **`detect_fs()`**: (1) a volume at offset 0 → that parser, as before; (2) else every partition is probed → `VolumeSet`; (3) no readable table → volumes looked for at sectors 63, 2048, 128, 32. `VolumeSet` makes offsets/data_runs absolute, adds `partition`, and prefixes `mft_path` with `/Partition N (FS)` when there are several volumes. `NTFSParser`'s own MBR search is only used by direct callers.
+- **FAT rewrite**: `FAT32Parser` + new `FAT16Parser` (FAT12/FAT16: fixed root directory, 12/16-bit FAT). FAT read in cached 64 KiB windows.
+  - Active files follow their cluster chain → coalesced `data_runs` (fragmented files whole).
+  - Deleted files: contiguous clusters; integrity 80 when the first cluster is free and holds the header its extension promises, 70 when the type has no known header, 40 when later clusters were reused, 25 when overwritten. A cleared high word of the start cluster is searched for.
+  - Long names: fixed a pre-existing bug that dropped the last 2 UTF-16 chars of every LFN entry; LFN kept only when its checksum matches; for deleted entries the first letter is recovered through the checksum. NT lowercase flags applied. Names sanitised.
+  - Deleted folders are walked when their cluster is still free and starts with `.`/`..`.
+  - Emits `size_bytes`, `modified` (FAT date), `deleted`; skips empty files.
+- **Exact sizes**: NTFS, exFAT, ext4, HFS+ also emit `size_bytes`; `size_kb` rounded up.
+- **Extraction** ([extraction.py](app/core/extraction.py), new): `plan_reads()` (data_runs for FS files, offset for carved files), `iter_file_bytes()` (sector-aligned), `recovery_relpath()` (original folders kept, Windows-safe names), `unique_path()` (`name (2).jpg`). Used by `_ExtractionWorker` and `cli recover`; the CLI's 500 MB cap is gone.
+- **Dedup**: `claimed_runs()` in [dedup.py](app/core/dedup.py) — FS records with integrity < 50 no longer hide carver results.
+- **Quick scan**: works for every parser (status text no longer says NTFS). CLI bug fixed: `scan --mode quick` skipped the filesystem entirely.
+- **UI**: FS badge + `DEL`/`OK` badges for every filesystem (was `source == "mft"` only); detail panel shows `Partition` and `Modifié`.
+- **Tests**: [tests/test_fat_disk_image.py](tests/test_fat_disk_image.py) — 35 tests with a pure-Python FAT12/16/32 + MBR/EBR/GPT builder (fragmented, deleted, overwritten, cleared high word, stale LFN, 3-entry LFN, deleted folder, damaged MBR, extraction helpers, CLI quick scan + recover). `test_fat32_parser.py` LFN fixture now writes the spec checksum and all 13 chars.
+- **Verified** on an image built with `sfdisk` + `mkfs.vfat` + mtools (FAT32 at sector 63 + FAT16 logical partition): every file byte-identical, deleted `Noël 2003.jpg` recovered with its full name; ScanWorker quick/deep (Python and native) return the 9 named files and no carved duplicates. 20,000 files enumerate in 0.74 s.
+- **Test result**: 458 passed.
+
 ### Update policy
 
 Append a new section to this changelog **every time a major implementation is finished**. Keep each entry to: what was added, files touched, key architectural decisions validated.

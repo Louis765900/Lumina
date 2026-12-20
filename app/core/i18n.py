@@ -6,7 +6,7 @@ TEXT: dict[str, dict[str, str]] = {
             "Scan rapide non disponible pour cette source. Lancez un scan profond."
         ),
         "scan.quick_few_results": (
-            "Scan rapide : aucun fichier supprimé récent trouvé dans la MFT. "
+            "Scan rapide : aucun fichier trouvé dans le système de fichiers. "
             "Lancez un Scan Complet pour une récupération approfondie par signature."
         ),
         "scan.demo_disabled": (
@@ -25,7 +25,7 @@ TEXT: dict[str, dict[str, str]] = {
             "Quick Scan is not available for this source. Run Deep Scan instead."
         ),
         "scan.quick_few_results": (
-            "Quick Scan: no recently-deleted files found in the MFT. "
+            "Quick Scan: no files found in the filesystem. "
             "Run a Deep Scan for signature-based recovery."
         ),
         "scan.demo_disabled": (

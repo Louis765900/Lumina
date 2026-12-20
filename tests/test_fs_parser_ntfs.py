@@ -234,6 +234,7 @@ def test_scan_mft_emits_deleted_file_with_original_path_and_runs(monkeypatch):
             "type": "TXT",
             "offset": 28_672,
             "size_kb": 8,
+            "size_bytes": 8192,
             "device": r"\\.\C:",
             "integrity": 80,
             "mft_path": "/Users/lost.txt",

@@ -431,7 +431,7 @@ class _ScanModeDialog(QDialog):
 
         self._quick_btn = self._make_mode_card(
             "Scan Rapide",
-            "Fichiers supprimés\nrécemment (MFT NTFS).\nDurée: 2-5 min.",
+            "Noms et dossiers\nd'origine (NTFS, FAT).\nDurée: 2-5 min.",
             active=False,
         )
         self._deep_btn = self._make_mode_card(

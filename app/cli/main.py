@@ -256,7 +256,7 @@ def _run_scan_sync(
     Run a synchronous (non-Qt) scan. Returns (files, was_interrupted).
     Uses FileCarver + fs_parser directly, bypassing ScanWorker/QThread.
     """
-    from app.core.dedup import _DedupIndex
+    from app.core.dedup import _DedupIndex, claimed_runs
     from app.core.file_carver import FileCarver
     from app.core.fs_parser import detect_fs
     from app.core.platform import PLATFORM, to_raw_device
@@ -317,9 +317,9 @@ def _run_scan_sync(
 
     try:
         parser = detect_fs(raw, fd)
-        if parser and scan_mode != "quick":
+        if parser:
             def _mft_found(fi: dict) -> None:
-                for start, length in fi.get("data_runs", []):
+                for start, length in claimed_runs(fi):
                     dedup.add(start, length)
                 _file_found(fi)
             parser.enumerate_files(
@@ -363,6 +363,7 @@ def _recover_files(
     files: list[dict], output_dir: str, compute_hash: bool, source: str
 ) -> list[dict]:
     """Extract files to output_dir. Returns list of successfully recovered file_infos."""
+    from app.core.extraction import iter_file_bytes, plan_reads, recovery_relpath, unique_path
     from app.core.platform import PLATFORM, to_raw_device
 
     os.makedirs(output_dir, exist_ok=True)
@@ -382,22 +383,23 @@ def _recover_files(
         for fi in files:
             if _stop_event.is_set():
                 break
-            offset = fi.get("offset", 0)
-            size = fi.get("size_kb", 0) * 1024
-            if not offset or not size:
+            ranges, keep = plan_reads(fi)
+            if not ranges or not keep:
                 continue
-            dest = os.path.join(output_dir, fi.get("name", f"recovered_{offset}"))
+            dest = unique_path(os.path.join(output_dir, recovery_relpath(fi)))
             try:
-                os.lseek(fd, offset, os.SEEK_SET)
-                data = os.read(fd, min(size, 500 * 1024 * 1024))
-                exact = int(fi.get("size_bytes") or 0)
-                if 0 < exact < len(data):
-                    data = data[:exact]
-                if compute_hash:
-                    h = hashlib.sha256(data).hexdigest()
-                    fi["sha256"] = h
+                os.makedirs(os.path.dirname(dest) or output_dir, exist_ok=True)
+                sha = hashlib.sha256()
+                written = 0
                 with open(dest, "wb") as out:
-                    out.write(data)
+                    for chunk in iter_file_bytes(fd, ranges):
+                        out.write(chunk)
+                        sha.update(chunk)
+                        written += len(chunk)
+                if compute_hash:
+                    fi["sha256"] = sha.hexdigest()
+                if written < keep:
+                    fi["partial"] = True
                 fi["extracted_name"] = dest
                 recovered.append(fi)
             except OSError as exc:

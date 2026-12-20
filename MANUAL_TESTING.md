@@ -34,6 +34,10 @@ Use this checklist before distributing a build.
 
 - Run Quick Scan on an NTFS-compatible source.
 - Confirm results have `source=mft` metadata provenance.
+- Run Quick Scan on a FAT32 USB stick or camera card (FAT16/FAT12 too).
+- Confirm results carry the original names and folders, a `FAT32`/`FAT16` badge, and a `Modifié` date in the detail panel.
+- Run Quick Scan on a whole-disk image (`.img` from section 8) of a disk with several partitions.
+- Confirm paths start with `Partition N (FAT32)` / `Partition N (NTFS)` and that extraction recreates those folders.
 - Run Quick Scan on an unsupported source.
 - Confirm Lumina shows `Scan rapide non disponible pour cette source` and does not show fake results.
 
@@ -67,6 +71,9 @@ Reference case: IDE disk (e.g. Maxtor 2001) behind a USB-to-SATA/IDE adapter.
 - Click **Arrêter** mid-way, close Lumina, reopen, pick the same image: confirm **Reprendre** continues instead of restarting.
 - Unplug the adapter during a copy: confirm Lumina reports that the disk no longer answers (after at most 60 s) and that resuming works after replugging.
 - When finished, click **Analyser cette image**: confirm the scan-mode dialog opens on the image and the scan runs (native engine in `auto`).
+- Run **Scan Rapide** on the image first: the FAT32/NTFS partitions of the disk are read, files come back with their names and folders (deleted ones marked `DEL`).
+- Then run **Scan Complet**: confirm files already named by the filesystem are not listed a second time as `f0000xxx.jpg`.
+- Recover a few photos and a video: confirm they open, keep their folder tree, and that two files with the same name do not overwrite each other (`name (2).jpg`).
 - CLI equivalent: `python -m app.cli.main list-disks --physical`, then
   `python -m app.cli.main image \\.\PhysicalDrive1 D:\maxtor.img`.
 

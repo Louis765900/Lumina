@@ -45,6 +45,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from app.core.extraction import iter_file_bytes, plan_reads, recovery_relpath, unique_path
 from app.core.recovery import (
     default_recovery_dir,
     ensure_lumina_log,
@@ -272,8 +273,8 @@ class FileThumb(QWidget):
         )
         self._chk.stateChanged.connect(self._on_check)
 
-        # ── Badge NTFS (fichiers issus de la MFT) ────────────────────────────
-        if info.get("source") == "mft":
+        # ── Badge FS (nom d'origine lu dans la MFT, la FAT, ...) ─────────────
+        if _from_filesystem(info):
             fs_tag = info.get("fs", "MFT")
             badge = QLabel(fs_tag, thumb_area)
             badge.setToolTip("Nom d'origine récupéré depuis le système de fichiers")
@@ -288,14 +289,14 @@ class FileThumb(QWidget):
         # ── Badge statut supprime/actif ───────────────────────────────────────
         if info.get("deleted"):
             del_badge = QLabel("DEL", thumb_area)
-            del_badge.setToolTip("Fichier supprime - entree MFT toujours lisible")
+            del_badge.setToolTip("Fichier supprime - son entree est toujours lisible")
             del_badge.setGeometry(2, 80, 28, 14)
             del_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
             del_badge.setStyleSheet(
                 f"background-color: {_WARN}; color: {_BEVEL_LIGHT};"
                 f"font-size: 9px; font-weight: 800; font-family: {_FONT}; border-radius: 2px;"
             )
-        elif info.get("source") == "mft" and not info.get("deleted"):
+        elif _from_filesystem(info) and not info.get("deleted"):
             act_badge = QLabel("OK", thumb_area)
             act_badge.setToolTip("Fichier toujours present sur le disque")
             act_badge.setGeometry(2, 80, 22, 14)
@@ -438,6 +439,15 @@ class _ThumbnailLoader(QThread):
 #  Worker d'extraction (QThread)
 # ═══════════════════════════════════════════════════════════════════════════════
 
+def _from_filesystem(info: dict) -> bool:
+    """Whether the record comes from a filesystem (original name) and not carving."""
+    return bool(info.get("fs")) and str(info.get("source") or "") not in (
+        "",
+        "carver",
+        "native_carver",
+    )
+
+
 class _ExtractionWorker(QThread):
     progress = pyqtSignal(int, str)    # (n_done, current_name)
     file_progress = pyqtSignal(int, str, int)  # (index, current_name, percent)
@@ -499,7 +509,9 @@ class _ExtractionWorker(QThread):
         return final_path
 
     def _extract(self, info: dict, progress_cb=None):
-        dest_path = os.path.join(self._dest, info.get("name", "recovered"))
+        rel_path = recovery_relpath(info)
+        dest_path = unique_path(os.path.join(self._dest, rel_path))
+        os.makedirs(os.path.dirname(dest_path) or self._dest, exist_ok=True)
 
         # Fichier simulé : pas de vraies données brutes disponibles
         if info.get("simulated"):
@@ -517,9 +529,6 @@ class _ExtractionWorker(QThread):
 
         # Fichier réel : extraction depuis le disque brut
         device  = info.get("device", "")
-        offset  = info.get("offset", 0)
-        size_kb = info.get("size_kb", 0)
-
         if not device:
             raise ValueError("Périphérique source inconnu")
 
@@ -529,31 +538,22 @@ class _ExtractionWorker(QThread):
         if len(logical_drive) == 2 and logical_drive[1] == ":" and not dev.startswith("\\\\.\\"):
             dev = f"\\\\.\\{dev[0].upper()}:"
 
-        raw_size = max(0, int(size_kb) * 1024)
-        # Reads stay in whole KB (raw devices need sector-aligned sizes);
-        # the output is cut to the exact size when the carver measured it.
-        exact = int(info.get("size_bytes") or 0)
-        keep = exact if 0 < exact <= raw_size else raw_size
+        # Filesystem files are read fragment by fragment (data_runs); carved
+        # files from their offset. Reads are sector-aligned for raw devices.
+        ranges, keep = plan_reads(info)
 
         # Streaming read + incremental SHA-256 — single disk pass, bounded RAM.
         sha = hashlib.sha256()
-        remaining = raw_size
         written = 0
         cancelled = False
         fd = os.open(dev, os.O_RDONLY | getattr(os, "O_BINARY", 0))
         try:
-            os.lseek(fd, offset, os.SEEK_SET)
             try:
                 with open(dest_path, "wb") as out:
-                    while remaining > 0:
+                    for chunk in iter_file_bytes(fd, ranges, self._CHUNK):
                         if self._stop.is_set():
                             cancelled = True
                             break
-                        chunk = os.read(fd, min(self._CHUNK, remaining))
-                        if not chunk:
-                            break
-                        remaining -= len(chunk)
-                        chunk = chunk[: max(0, keep - written)]
                         out.write(chunk)
                         sha.update(chunk)
                         written += len(chunk)
@@ -563,7 +563,7 @@ class _ExtractionWorker(QThread):
                 reason = (
                     "Espace insuffisant sur le disque de destination"
                     if exc.errno == errno.ENOSPC
-                    else f"Erreur d'ecriture: {exc}"
+                    else f"Erreur de lecture/ecriture: {exc}"
                 )
                 self._mark_partial(info, dest_path, written, keep, reason)
                 raise
@@ -571,7 +571,7 @@ class _ExtractionWorker(QThread):
             os.close(fd)
 
         info["sha256"]         = sha.hexdigest()
-        info["extracted_name"] = os.path.basename(dest_path)
+        info["extracted_name"] = os.path.relpath(dest_path, self._dest)
         info["extracted_size"] = written
         info["expected_size"]  = keep
         if cancelled:
@@ -757,7 +757,7 @@ class _FileDetailPanel(QWidget):
             ("Offset",  f"0x{offset:X}" if offset else "-"),
             ("Mode",    "Simulation" if info.get("simulated") else "Réel"),
         ]
-        if info.get("source") == "mft":
+        if _from_filesystem(info):
             deleted = info.get("deleted", False)
             statut  = "Supprimé" if deleted else "Actif"
             rows.append(("Statut",  statut))
@@ -766,6 +766,10 @@ class _FileDetailPanel(QWidget):
             rows.append(("Chemin",  mft_path))
         if fs_name := info.get("fs"):
             rows.append(("Système", fs_name))
+        if part := info.get("partition"):
+            rows.append(("Partition", str(part)))
+        if modified := info.get("modified"):
+            rows.append(("Modifié", str(modified).replace("T", " ")))
         if (runs := info.get("data_runs")) and len(runs) > 1:
             rows.append(("Runs",    f"{len(runs)} fragments"))
 
