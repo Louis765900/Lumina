@@ -26,6 +26,7 @@ from collections.abc import Callable
 from typing import Any
 
 from app.core.recovery import ensure_lumina_log
+from app.plugins.carvers._legacy_checks import CHECKS as LEGACY_CHECKS
 from app.plugins.carvers.base_plugin import BaseCarverPlugin
 
 # ── Logger setup ──────────────────────────────────────────────────────────────
@@ -119,7 +120,7 @@ SIGNATURES: dict[str, list[tuple[bytes, bytes | None]]] = {
         (b"\x1a\x45\xdf\xa3", None),   # EBML header (also .webm)
     ],
     ".avi": [
-        # RIFF container — sub-type (AVI/WAV/WEBP) discriminated at offset+8 by _riff_ext()
+        # RIFF container (AVI/WAV/WebP/…): handled by riff_plugin.
         (b"RIFF", None),
     ],
     ".flv": [
@@ -172,9 +173,9 @@ SIGNATURES: dict[str, list[tuple[bytes, bytes | None]]] = {
     ],
     # .aiff is detected via RIFF-style FORM container discriminated at offset+8.
     # The 4-byte size field is never zero in real files, so we match on FORM
-    # prefix only and discriminate the sub-type (AIFF/AIFC) in _form_ext().
+    # prefix only; _legacy_checks keeps AIFF/AIFC and rejects other FORM types.
     ".aiff": [
-        (b"FORM", None),   # discriminated by _form_ext() at offset+8
+        (b"FORM", None),   # AIFF/AIFC checked at offset+8 by _legacy_checks
     ],
     ".opus": [
         (b"OggS\x00\x02\x00\x00\x00\x00\x00\x00\x00\x00", None),  # Ogg Opus
@@ -419,54 +420,6 @@ class _LookaheadReader:
             self._fd = None
 
 
-# ── RIFF sub-type discrimination ──────────────────────────────────────────────
-def _riff_ext(data: bytes, idx: int) -> str:
-    """Return specific extension based on RIFF sub-type at idx."""
-    try:
-        sub = data[idx + 8: idx + 12]
-        if sub == b"WEBP":
-            return ".webp"
-        if sub == b"WAVE":
-            return ".wav"
-        if sub == b"AVI ":
-            return ".avi"
-        if sub == b"RMID":
-            return ".mid"
-        if sub[:3] == b"CDX":
-            return ".cda"
-    except IndexError:
-        pass
-    return ".bin"   # unknown RIFF sub-type — don't pretend it's AVI
-
-
-# ── FORM/IFF sub-type discrimination (AIFF, AIFC, others) ────────────────────
-def _form_ext(data: bytes, idx: int) -> str:
-    """Return .aiff, .aifc, or .avi (RIFF fallback) from FORM/RIFF sub-type."""
-    try:
-        sub = data[idx + 8: idx + 12]
-        if sub == b"AIFF":
-            return ".aiff"
-        if sub == b"AIFC":
-            return ".aiff"
-        # Could be a RIFF container mislabelled as FORM — delegate
-        return _riff_ext(data, idx)
-    except IndexError:
-        return ".bin"
-
-
-# ── OLE2 sub-type discrimination ─────────────────────────────────────────────
-def _ole2_ext(data: bytes, idx: int) -> str:
-    """Return .doc, .xls, .ppt or .msg based on OLE2 entry names."""
-    chunk = data[idx: idx + 2048]
-    if b"W\x00o\x00r\x00k\x00b\x00o\x00o\x00k" in chunk:  # "Workbook" in UTF-16
-        return ".xls"
-    if b"P\x00o\x00w\x00e\x00r\x00P\x00o\x00i\x00n\x00t" in chunk:
-        return ".ppt"
-    if b"S\x00u\x00b\x00s\x00t\x00i\x00t\x00u\x00t\x00e" in chunk:
-        return ".msg"
-    return ".doc"
-
-
 class FileCarver:
     """
     Performs raw disk File Carving with robust bad-sector handling and a
@@ -581,6 +534,24 @@ class FileCarver:
             for signature_id, (header, ext, _footer, _plugin) in self._signature_id_map.items()
         ]
 
+    def quick_reject(self, signature_id: str, data: bytes, idx: int) -> bool:
+        """
+        Cheap first look at a candidate (header bytes and the plugin's
+        validate_mime on its first 4 KB). True means it can be dropped without
+        reading the larger validation window: most 2-byte hits (MP3/AAC frame
+        sync, "MZ") in compressed data end here.
+        """
+        entry = self._signature_id_map.get(signature_id)
+        if entry is None:
+            return True
+        header, _ext, _footer, plugin = entry
+        if data[idx: idx + len(header)] != header:
+            return True
+        if plugin is None:
+            return False
+        candidate = data[idx: idx + _MIME_WINDOW]
+        return len(candidate) >= plugin.min_size and not plugin.validate_mime(candidate)
+
     def build_file_info_from_candidate(
         self,
         *,
@@ -654,38 +625,28 @@ class FileCarver:
             else:
                 size_kb, integrity = plugin.estimate_size(data, idx, footer)
         else:
-            # ── Legacy format validation before size estimation ────────────
-            if header == b"MZ":
-                # Validate PE header when it's reachable within the data window.
-                # If the window is too small (fragmented file), keep the candidate
-                # at reduced integrity rather than discarding a real executable.
-                pe_off_pos = idx + 0x3C
-                if pe_off_pos + 4 <= len(data):
-                    pe_off = int.from_bytes(data[pe_off_pos:pe_off_pos + 4], "little")
-                    pe_sig_pos = idx + pe_off
-                    if pe_off >= 4 and pe_sig_pos + 4 <= len(data) and data[pe_sig_pos:pe_sig_pos + 4] != b"PE\x00\x00":
-                        return None, "reject"
-                    # pe_off out of window → accept with integrity 60 (set below)
-
-            elif header == b"BM":
-                # BMP reserved bytes 6-9 must be zero; pixel-data offset must be sane.
-                if idx + 14 > len(data):
-                    return None, "reject"
-                if data[idx + 6:idx + 10] != b"\x00\x00\x00\x00":
-                    return None, "reject"
-                pix_off = int.from_bytes(data[idx + 10:idx + 14], "little")
-                if pix_off < 26 or pix_off > 16384:
-                    return None, "reject"
-
-            if header == b"RIFF" or header == b"FORM":
-                ext = _form_ext(data, idx) if header == b"FORM" else _riff_ext(data, idx)
-            elif ext == ".doc" and header == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
-                ext = _ole2_ext(data, idx)
-            elif header.startswith(b"\x30\x26\xb2\x75"):
-                chunk = data[idx: idx + 48]
-                ext = ".wma" if b"\xf8\x03\x36\x4c\x65\x18\xcf\x11" in chunk else ".wmv"
-
-            size_kb, integrity = self._estimate_size(data, idx, footer, ext)
+            # Legacy signature: format check (and exact size when the format
+            # records it) before falling back to the per-type estimate.
+            check = LEGACY_CHECKS.get(header)
+            measured = None
+            if check is not None:
+                try:
+                    measured = check(data, idx, read_at, candidate_offset)
+                except Exception as exc:
+                    _log.debug("legacy check failed for %s @ %d: %s", ext, candidate_offset, exc)
+            if measured is not None and measured.size_bytes < 0:
+                return None, "reject"
+            if measured is not None:
+                lead = int(measured.lead)
+                if measured.ext:
+                    ext = measured.ext
+            if measured is not None and measured.size_bytes > 0:
+                exact_size = int(measured.size_bytes)
+                size_kb = max(1, -(-exact_size // 1024))
+                integrity = int(measured.integrity)
+                claim = bool(measured.claims)
+            else:
+                size_kb, integrity = self._estimate_size(data, idx, footer, ext)
 
         if lead is None:
             lead = 4 if header[:4] == b"ftyp" and idx >= 4 else 0

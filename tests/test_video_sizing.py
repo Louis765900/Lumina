@@ -265,9 +265,13 @@ class TestMpeg:
         assert not MpegPlugin().validate_mime(b"\x00\x00\x01\xba" + b"\xff" * 20)
 
     def test_elementary_stream_to_end_code(self):
-        es = b"\x00\x00\x01\xb3\x2d\x01\xe0\x24\xff\xff\xe0\x00" + bytes(
-            (i % 200) + 20 for i in range(900_000)
-        ) + b"\x00\x00\x01\xb7"
+        es = (
+            b"\x00\x00\x01\xb3\x2d\x01\xe0\x24\xff\xff\xe0\x00"
+            + b"\x00\x00\x01\xb8\x00\x08\x00\x00"  # GOP
+            + b"\x00\x00\x01\x00\x00\x0f\xff\xf8"  # picture
+            + bytes((i % 200) + 20 for i in range(900_000))
+            + b"\x00\x00\x01\xb7"
+        )
         found = _scan(_pad() + es + _pad())
         hit = next(f for f in found if f["offset"] == 4096)
         assert hit["type"] == "M2V"

@@ -73,7 +73,13 @@ class MpegPlugin(BaseCarverPlugin):
             height = ((file_bytes[5] & 0x0F) << 8) | file_bytes[6]
             aspect = file_bytes[7] >> 4
             rate = file_bytes[7] & 0x0F
-            return 16 <= width <= 4096 and 16 <= height <= 4096 and 1 <= aspect <= 14 and 1 <= rate <= 8
+            if not (16 <= width <= 4096 and 16 <= height <= 4096 and 1 <= aspect <= 14 and 1 <= rate <= 8):
+                return False
+            if not file_bytes[10] & 0x20:  # marker bit after the bit rate
+                return False
+            # A real stream goes on with a GOP or a picture header.
+            tail = file_bytes[12:]
+            return b"\x00\x00\x01\xb8" in tail or b"\x00\x00\x01\x00" in tail
         return False
 
     def refine_extension(self, data: bytes, idx: int) -> str:

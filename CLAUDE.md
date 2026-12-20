@@ -1084,6 +1084,33 @@ nothing inside an MP4 was claimed.
 - **Verified** with real MJPEG+PCM QuickTime files made by ffmpeg, `ftyp` stripped and `stco` rebased (`wide mdat moov` and camera-style `mdat moov`), plus an `ftypqt` file, between noise in an image: ScanWorker Python and native both return the 3 MOVs at the right offsets, exact sizes, integrity 100; extracted files are byte-identical and ffprobe reads 6.0 s each.
 - **Test result**: 476 passed.
 
+### Objectif 22 — Noise filtering, exact image sizes
+
+Before: 32 MB of random bytes (what compressed data looks like) gave 3,501
+"recovered" files: 2-byte signatures (MP3/AAC frame sync, `MZ`) and 3-byte
+ones (`BZh`, `FWS`, gzip) were accepted on sight. Worse, every camera JPEG
+was cut at the `FF D9` of its EXIF thumbnail (a 780 KB photo came out as
+8 KB, integrity 100), and the thumbnail and the EXIF TIFF header were
+reported as two extra files. GIFs ended at the first `0x3B` byte, RTF at the
+first `}`, PNG at the first `IEND` in the block; tar and ISO were reported
+at their magic (257 / 32,769 bytes after the real start).
+
+- **JPEG** ([jpeg_plugin.py](app/plugins/carvers/jpeg_plugin.py)): `walk_jpeg()` follows the segment structure (APPn skipped by length, entropy data searched for the next real marker with one regex per window) through the source; exact size, claims complete photos only (a cut photo, integrity 70, may have run into the next file). Unwalkable headers are rejected when the source is readable. The naive `FF D9` search is only a last resort in `estimate_size()` (integrity 75).
+- **New plugins**, all sizing through `SourceView` and claiming what they verified:
+  - [png_plugin.py](app/plugins/carvers/png_plugin.py) — IHDR check, chunk walk with CRC-32; a bad CRC stops at the last good chunk (70, not claimed).
+  - [gif_plugin.py](app/plugins/carvers/gif_plugin.py) — block / sub-block walk to the `0x3B` trailer.
+  - [tiff_plugin.py](app/plugins/carvers/tiff_plugin.py) — IFD graph walk (strips, tiles, thumbnail, EXIF/GPS/sub-IFDs, values > 4 bytes); extension from Make / DNGVersion (`.cr2/.nef/.arw/.orf/.pef/.dng`).
+  - [mpeg_audio_plugin.py](app/plugins/carvers/mpeg_audio_plugin.py) — MP3/MP2/AAC: kept only when ≥ 6 chained frames agree; ID3v2 in front and ID3v1 at the end included; integrity 100 when the end is confirmed (ID3v1, Xing/Info/VBRI byte count), 90 otherwise.
+  - [pe_plugin.py](app/plugins/carvers/pe_plugin.py) — `MZ` kept only with a PE header (machine, sections, optional-header magic, file alignment); size from the section table and the Authenticode directory; `.exe/.dll/.sys`. Resources inside DLLs (icons, AVI, JPEG) are claimed.
+  - [ole2_plugin.py](app/plugins/carvers/ole2_plugin.py) — compound files: size from the last used FAT sector; FAT must mark its own sectors FATSECT; extension from stream names (`.doc/.xls/.ppt/.msg/.msi/.vsd`, `Catalog` → Thumbs `.db`). Pictures inside documents and Thumbs.db thumbnails are claimed.
+- **Legacy table** ([_legacy_checks.py](app/plugins/carvers/_legacy_checks.py)): one check per remaining signature, returning `REJECT`, `None` (plausible, legacy estimate) or an exact `Measurement`. Exact sizes for gzip / bzip2 / xz (decompressed to their end), 7z, CAB, tar (lead 257, header checksums), ISO 9660 (lead 0x8001), AIFF, Ogg/Opus (page walk), FLV, MPEG-TS (188/192-byte packets, walks back to the first packet), Matroska/WebM, RealMedia, WavPack (+ APE tag), PSD (raw/RLE), WMF, RTF (brace matching, 7-bit text), PST, ELF, SWF. Format checks only for FLAC, APE, VMDK, Java class. The dead `MZ`/`BM`/RIFF/FORM/OLE2/ASF branches and `_riff_ext/_form_ext/_ole2_ext` are gone.
+- **Older plugins tightened**: MP4 rejects a lone `ftyp` box (or one of size 0); MPEG elementary streams need the marker bit and a following GOP or picture header; ORF/RW2 are walked as TIFF and RAF sized from its offset table ([raw_plugin.py](app/plugins/carvers/raw_plugin.py)).
+- **Native path speed**: `ScanWorker` read a 4 MB window per native candidate; it now reads 64 KB, calls `FileCarver.quick_reject()` (header + `validate_mime`), and reads 4 MB only for survivors: 14 → 100 MB/s on a 458 MB mixed image, same 800 files.
+- **UI**: `WEBM/M2V/M4V/3G2/F4V/OGV/DAT`, `MP2/MID`, `MSG/VSD` added to the Vidéos / Audio / Documents filters.
+- **Tests**: [tests/test_noise_filtering.py](tests/test_noise_filtering.py) — 32 tests with pure-Python builders (random data → 0 files; every signature followed by garbage → 0 files; camera JPEG with EXIF thumbnail; truncated photo then PNG; PNG CRC; GIF full of `0x3B`; TIFF LE/BE; MP3 with/without tags; ADTS; PE with resources; DLL; DOS MZ; Thumbs.db; Word; gzip/bzip2/xz/tar/ISO/RTF/7z/SWF/Ogg; `quick_reject`). Fixtures fixed: the JPEG test had a DQT one byte short, PNG tests used a header followed by zeros, the MPEG ES test had no picture after its sequence header.
+- **Verified** with real files (Pillow camera-style JPEGs with EXIF thumbnails and TIFFs, ffmpeg MP3/VBR/AAC/Ogg/Opus/AIFF/WavPack/FLV/MKV/WebM/TS/RM/SWF, LibreOffice `.doc` with a photo and `.xls`, distlib/ripgrep `.exe`, gzip/bzip2/xz/tar, `/bin/ls`) between random data: Python and native engines return the same 40 files, byte-exact except FLAC (no size field, estimate), RM (declares 10 bytes more than ffmpeg writes), RTF/tar (trailing newline / record padding left out); 32 MB of random data → 0 files (was 3,501).
+- **Test result**: 508 passed.
+
 ### Update policy
 
 Append a new section to this changelog **every time a major implementation is finished**. Keep each entry to: what was added, files touched, key architectural decisions validated.

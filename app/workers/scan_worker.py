@@ -25,6 +25,8 @@ ensure_lumina_log()
 _log = logging.getLogger("lumina.recovery")
 _NATIVE_UNAVAILABLE_ERROR = "Native engine unavailable for this source."
 _NATIVE_VALIDATION_WINDOW = 4 * 1024 * 1024
+# Read first for every candidate; the 4 MB window only for those that pass.
+_NATIVE_PRECHECK_WINDOW = 64 * 1024
 
 
 def _is_local_image_source(device: str) -> bool:
@@ -435,7 +437,12 @@ class ScanWorker(QThread):
             return None  # inside an already recovered container: skip the read
         window_base = max(0, candidate.offset - 4)
         fh.seek(window_base)
-        data = fh.read(_NATIVE_VALIDATION_WINDOW)
+        data = fh.read(_NATIVE_PRECHECK_WINDOW)
+        if carver.quick_reject(candidate.signature_id, data, candidate.offset - window_base):
+            return None
+        if len(data) == _NATIVE_PRECHECK_WINDOW:
+            fh.seek(window_base)
+            data = fh.read(_NATIVE_VALIDATION_WINDOW)
 
         def read_at(offset: int, length: int) -> bytes:
             fh.seek(offset)

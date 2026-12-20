@@ -17,6 +17,9 @@ class FakeCarver:
     def native_signature_records(self) -> list[tuple[str, str, bytes]]:
         return [("abc_414243", ".abc", b"ABC")]
 
+    def quick_reject(self, signature_id: str, data: bytes, idx: int) -> bool:
+        return False
+
     def build_file_info_from_candidate(
         self,
         *,

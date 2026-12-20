@@ -36,7 +36,7 @@ import struct
 
 from ._bmff import chunks_point_into_mdat, view_around, walk_top_level
 from ._source_view import ReadAt
-from .base_plugin import BaseCarverPlugin, Measurement
+from .base_plugin import REJECT, BaseCarverPlugin, Measurement
 
 # Valid ISO-BMFF major brands accepted by validate_mime().
 # Covers the overwhelming majority of real-world files without whitelisting
@@ -207,12 +207,17 @@ class Mp4Plugin(BaseCarverPlugin):
         if hit < 4:
             return None
         layout = walk_top_level(view, hit - 4)
-        if not layout.atoms or layout.atoms[0][0] != b"ftyp" or layout.to_eof:
-            return None
+        if not layout.atoms or layout.atoms[0][0] != b"ftyp":
+            return REJECT  # "ftyp" bytes without a valid box around them
+        if layout.to_eof:
+            # Size 0 means "to the end of the file": never true of ftyp itself.
+            return REJECT if len(layout.atoms) == 1 else None
         size = layout.end - (hit - 4)
         if size <= 0:
             return None
         types = layout.types()
+        if not {b"moov", b"mdat", b"moof", b"meta"} & set(types):
+            return REJECT  # a lone ftyp box: nothing to recover
         complete = layout.has_movie or (b"meta" in types and b"mdat" in types)
         if not complete or layout.truncated or size < _FRAGMENT_MIN_SIZE:
             integrity = 70

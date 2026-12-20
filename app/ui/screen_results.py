@@ -154,10 +154,11 @@ _TYPE_GROUPS: dict[str, set[str]] = {
     "Images":    {"JPG","JPEG","PNG","BMP","GIF","TIFF","WEBP","HEIC","HEIF","PSD","SVG",
                   "CR2","CR3","NEF","ARW","DNG","ORF","RW2","RAF","PEF","SRW","AI","EPS","INDD",
                   "WMF"},
-    "Vidéos":    {"MP4","MOV","MKV","AVI","FLV","WMV","MPG","M2TS","3GP","VOB","RM","MXF","MKA"},
-    "Audio":     {"MP3","WAV","FLAC","AAC","OGG","WMA","M4A","AIFF","OPUS","APE","WV"},
+    "Vidéos":    {"MP4","MOV","MKV","AVI","FLV","WMV","MPG","M2TS","3GP","VOB","RM","MXF","MKA",
+                  "WEBM","M2V","M4V","3G2","F4V","OGV","DAT"},
+    "Audio":     {"MP3","WAV","FLAC","AAC","OGG","WMA","M4A","AIFF","OPUS","APE","WV","MP2","MID"},
     "Documents": {"PDF","DOC","DOCX","XLS","XLSX","PPT","PPTX","ODT","ODS","TXT",
-                  "HTML","XML","RTF","EML","PST","VCF","ICS","DWG","ACCDB"},
+                  "HTML","XML","RTF","EML","PST","VCF","ICS","DWG","ACCDB","MSG","VSD"},
     "Archives":  {"ZIP","RAR","7Z","GZ","BZ2","XZ","TAR","ISO","EPUB","CAB","SWF"},
     "Autres":    set(),   # tout le reste
 }

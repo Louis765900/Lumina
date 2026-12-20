@@ -15,6 +15,7 @@ from __future__ import annotations
 import os
 import struct
 import tempfile
+import zlib
 from unittest.mock import patch
 
 import pytest
@@ -329,12 +330,13 @@ class TestJpegFragmentation:
       • return score 75 when parser hits bogus data (MIME already validated)
     """
 
-    def test_naive_footer_trusted_when_large(self):
+    def test_naive_footer_only_a_last_resort(self):
         plugin = JpegPlugin()
-        # SOI + 2 KB payload + EOI → size >= 2 KB → score 100
+        # Headers that cannot be walked: the naive FF D9 is used, but the end
+        # is not trusted (75, not 100).
         data = b"\xFF\xD8\xFF\xE0" + b"\x00" * 2100 + b"\xFF\xD9"
         size_kb, integrity = plugin.estimate_size(data, 0, b"\xFF\xD9")
-        assert integrity == 100
+        assert integrity == 75
         assert size_kb >= 2
 
     def test_clean_eoi_via_structural_walk(self):
@@ -479,13 +481,28 @@ class TestNtfsParserFallback:
 # Objective 4 / integration — FileCarver.scan() end-to-end on synthetic data
 # ─────────────────────────────────────────────────────────────────────────────
 
+def minimal_png() -> bytes:
+    """A real 4x4 RGB PNG (IHDR, IDAT, IEND with valid CRCs)."""
+
+    def chunk(kind: bytes, body: bytes) -> bytes:
+        crc = struct.pack(">I", zlib.crc32(kind + body))
+        return struct.pack(">I", len(body)) + kind + body + crc
+
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", 4, 4, 8, 2, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(bytes(4 * 13)))
+        + chunk(b"IEND", b"")
+    )
+
+
 class TestFileCarverScan:
     def test_detect_jpeg_via_plugin(self):
         """A JFIF image embedded in a blob must be detected and the plugin
         must MIME-validate it."""
         jfif = (
             b"\xFF\xD8\xFF\xE0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00"
-            + b"\xFF\xDB\x00\x43" + b"\x10" * 64       # DQT
+            + b"\xFF\xDB\x00\x43" + b"\x10" * 65       # DQT
             + b"\xFF\xDA\x00\x0C" + b"\x00" * 10       # SOS
             + b"\x00" * 2500                            # entropy
             + b"\xFF\xD9"                               # EOI
@@ -503,15 +520,18 @@ class TestFileCarverScan:
         finally:
             os.unlink(path)
 
-    def test_detect_png_via_legacy(self):
-        content = b"\x00" * 100 + b"\x89PNG\r\n\x1a\n" + b"\x00" * 500
+    def test_detect_png_via_plugin(self):
+        png = minimal_png()
+        content = b"\x00" * 100 + png + b"\x00" * 500
         path = _temp_file(content)
         try:
             carver = FileCarver()
             found = carver.scan(path, max_bytes=len(content))
             pngs = [f for f in found if f["type"] == "PNG"]
-            assert len(pngs) >= 1
+            assert len(pngs) == 1
             assert pngs[0]["offset"] == 100
+            assert pngs[0]["size_bytes"] == len(png)
+            assert pngs[0]["integrity"] == 100
         finally:
             os.unlink(path)
 
@@ -800,8 +820,7 @@ class TestDedupIndex:
 
 class TestFileCarverDedup:
     def _minimal_png(self) -> bytes:
-        # PNG signature + IEND so the legacy path emits exactly one hit
-        return b"\x89PNG\r\n\x1a\n" + b"\x00" * 100 + b"IEND\xaeB`\x82"
+        return minimal_png()
 
     def test_dedup_check_drops_matching_candidate(self):
         png = self._minimal_png()
