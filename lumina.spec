@@ -12,7 +12,7 @@ if not os.path.exists(_rust_helper):
     )
 _extra_binaries = [(_rust_helper, 'native/lumina_scan')]
 
-_extra_datas = [('app/ui/styles.qss', 'app/ui')]
+_extra_datas = [('app/ui/styles.qss', 'app/ui'), ('app/ui/assets', 'app/ui/assets')]
 
 # Plugin carvers are discovered via pkgutil.iter_modules at runtime.
 # PyInstaller needs both explicit hiddenimports AND the .py source files on disk

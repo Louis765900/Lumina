@@ -13,7 +13,7 @@ _rust_bin = "native/lumina_scan/target/release/lumina_scan"
 if os.path.exists(_rust_bin):
     _extra_binaries.append((_rust_bin, "native/lumina_scan"))
 
-_extra_datas = [("app/ui/styles.qss", "app/ui")]
+_extra_datas = [("app/ui/styles.qss", "app/ui"), ("app/ui/assets", "app/ui/assets")]
 
 # Plugin carvers discovered via pkgutil.iter_modules at runtime.
 _plugin_hiddenimports = collect_submodules("app.plugins")

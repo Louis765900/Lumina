@@ -24,6 +24,7 @@ from PyQt6.QtWidgets import (
 )
 
 from app.core.version import DISPLAY_VERSION
+from app.ui.icons import app_pixmap
 from app.ui.palette import (
     WIN98_NAVY as _NAVY,
 )
@@ -123,8 +124,8 @@ class TitleBar(QWidget):
         self._icon_lbl = QLabel()
         self._icon_lbl.setFixedSize(18, 18)
         self._icon_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._icon_lbl.setStyleSheet("background: transparent; font-size: 11px;")
-        self._icon_lbl.setText("L")
+        self._icon_lbl.setStyleSheet("background: transparent;")
+        self._icon_lbl.setPixmap(app_pixmap(16))
         row.addWidget(self._icon_lbl)
         row.addSpacing(4)
 
