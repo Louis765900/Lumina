@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Faille de sécurité
+    url: https://github.com/Louis765900/Lumina/security/advisories/new
+    about: Signalez-la en privé, pas dans une issue publique.

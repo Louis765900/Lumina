@@ -1,0 +1,54 @@
+name: Signaler un bug
+description: Quelque chose ne marche pas comme prévu.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Merci ! N'ajoutez pas d'image disque ni de fichiers personnels : cette page est publique.
+  - type: input
+    id: version
+    attributes:
+      label: Version de Lumina
+      placeholder: "2.0.0"
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Système
+      placeholder: "Windows 11 24H2"
+    validations:
+      required: true
+  - type: dropdown
+    id: support
+    attributes:
+      label: Support analysé
+      options:
+        - Disque dur interne
+        - SSD
+        - Disque dur externe ou adaptateur USB
+        - Clé USB
+        - Carte SD / microSD
+        - Image disque
+        - Autre
+    validations:
+      required: true
+  - type: input
+    id: filesystem
+    attributes:
+      label: Système de fichiers et taille (si connus)
+      placeholder: "FAT32, 20 Go"
+  - type: textarea
+    id: what
+    attributes:
+      label: Ce qui s'est passé
+      description: Ce que vous avez fait, ce que vous attendiez, ce que vous avez obtenu.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Journal
+      description: Le contenu utile de `logs/lumina.log`, à côté de `Lumina.exe`.
+      render: text

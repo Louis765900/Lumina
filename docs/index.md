@@ -1,29 +1,59 @@
 ---
 layout: default
+title: Lumina
 ---
 
-# 🛸 Lumina
+<p align="center"><img src="assets/logo-128.png" alt="Logo Lumina" width="112"></p>
 
-**Outil de récupération de données tout-terrain, avec une interface Windows 98 et un moteur Rust ultra-rapide.**
+**Lumina retrouve les photos, vidéos et documents perdus** sur un disque dur, une
+clé USB ou une carte SD. Il est gratuit, sans publicité ni abonnement, et son code
+est ouvert.
 
-> Conçu pour les techniciens et experts en forensique, Lumina allie la nostalgie d’une interface rétro à la puissance d’un double scan (rapide & profond).
+<p align="center">
+  <a class="btn" href="https://github.com/Louis765900/Lumina/releases/latest">Télécharger pour Windows</a>
+  <a class="btn" href="https://github.com/Louis765900/Lumina">Voir le code</a>
+</p>
 
-## 🌟 Pourquoi Lumina ?
+## En trois étapes
 
-- ⚡ Double scan (surface + profond) pour ne rien rater
-- 🧠 Moteur Rust performant et sécurisé
-- 🩹 Réparation de fichiers corrompus
-- 📄 Rapports forensiques détaillés
-- 🖥️ Interface rétro Windows 98 (tu la vois encore ?)
+### 1. Copier le disque dans une image
 
-## 📁 Documentation
+Un disque fragile n'est lu qu'une fois. Les zones abîmées sont sautées, puis
+reprises secteur par secteur. La copie peut reprendre après un arrêt.
 
-- [Installation](./docs/installation)
-- [Utilisation](./docs/usage)
-- [Modes de scan](./docs/scan-modes)
+![Création d'une image disque](gifs/imaging.gif)
 
-## 📥 Téléchargement
+### 2. Analyser l'image
 
-{% if site.show_downloads %}
-<a href="https://github.com/Louis765900/Lumina/releases" class="btn">Télécharger la dernière version</a>
-{% endif %}
+Le scan rapide lit le système de fichiers (NTFS, FAT, exFAT, ext4, HFS+). Le scan
+complet retrouve aussi les fichiers par leur contenu.
+
+![Scan complet](gifs/scan.gif)
+
+### 3. Choisir et récupérer
+
+Miniatures, filtres, état de chaque fichier. Les noms et dossiers d'origine sont
+conservés quand c'est possible.
+
+![Récupération](gifs/recover.gif)
+
+<small>Démonstration sur un disque de 96 Mo dont les secteurs illisibles sont simulés.</small>
+
+## Ce que Lumina sait faire
+
+- Image disque avec reprise, à la manière de `ddrescue`
+- Partitions MBR et GPT, disque entier ou image
+- NTFS, FAT12/16/32, exFAT, ext4, HFS+, avec les fichiers supprimés
+- Plus de 100 signatures : JPEG, PNG, RAW, MP4, MOV (même les QuickTime d'avant 2005), AVI, MPEG, MP3, PDF, Office, ZIP…
+- Taille exacte des fichiers et filtrage des faux positifs
+- Récupération uniquement vers un autre disque
+- Réparation JPEG et MP4, rapport S.M.A.R.T., exports HTML et DFXML
+
+## Installer
+
+1. Téléchargez `Lumina.exe` depuis la [dernière version](https://github.com/Louis765900/Lumina/releases/latest).
+2. Lancez-le et acceptez la demande administrateur (nécessaire pour lire un disque).
+3. Si Windows SmartScreen bloque l'exécutable, qui n'est pas encore signé : *Informations complémentaires* → *Exécuter quand même*.
+
+Le guide complet, la ligne de commande et la feuille de route sont sur la
+[page GitHub du projet](https://github.com/Louis765900/Lumina#readme).

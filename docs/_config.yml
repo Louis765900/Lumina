@@ -1,6 +1,12 @@
 title: Lumina
-description: Outil de récupération de données, rétro et puissant
-remote_theme: pages-themes/cayman@v0.2.0  # thème simple et pro
+description: Récupération de données libre et gratuite — photos, vidéos et documents
+remote_theme: pages-themes/cayman@v0.2.0
 plugins:
   - jekyll-remote-theme
-show_downloads: true  # affiche un bouton "Download" vers la release GitHub
+lang: fr
+show_downloads: false
+logo: assets/logo-128.png
+exclude:
+  - rc_screenshots
+  - CROSS_PLATFORM_AUDIT.md
+  - MODULES.md

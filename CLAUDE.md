@@ -34,7 +34,7 @@ python -m PyInstaller lumina.spec --noconfirm
 
 **Lumina** is a Windows-only PyQt6 desktop app for data recovery. It requires Administrator rights to open raw disk devices (`\\.\C:`, `\\.\PhysicalDrive0`). A UAC re-launch is triggered automatically on startup if not elevated.
 
-Product version: **v1.0.0**.
+Product version: **v2.0.0**. The only place it is written is `app/core/version.py`; `pyproject.toml` (dynamic version), the PyInstaller specs and the release workflow read it from there.
 
 ### Entry flow
 
@@ -84,7 +84,7 @@ ResultsScreen.new_scan_requested()      → show_home()
 
 ### Screen transitions
 
-`_fade_to(idx)` applies a `QGraphicsOpacityEffect` on the entire `QStackedWidget` (100ms fade-out → switch index → 180ms fade-in). The previous effect is always cleared with `setGraphicsEffect(None)` + `deleteLater()` before creating a new one to prevent QPainter crashes.
+`_fade_to(idx)` applies a `QGraphicsOpacityEffect` on the entire `QStackedWidget` (100ms fade-out → switch index → 180ms fade-in). Each call bumps `MainWindow._fade_gen`; the timer callbacks of an older transition see a different generation and do nothing. Installing a new effect lets Qt delete the old one: never call `deleteLater()` on it as well, or overlapping transitions abort PyQt6 ("wrapped C/C++ object … has been deleted").
 
 `show_home()` delays `refresh_disks()` by 310ms via `QTimer.singleShot` to avoid overlapping effects during the transition.
 
@@ -292,7 +292,7 @@ Palette constants are **duplicated** as module-level strings in each screen file
 ### QGraphicsEffect stacking
 Never apply `QGraphicsOpacityEffect` to a widget that is already under another one in the same widget tree — Qt's QPainter crashes with a nested-effect error.
 
-- `_fade_to()` always clears the stack's effect before creating a new one
+- `_fade_to()` replaces the stack's effect (Qt deletes the old one) and ignores callbacks from older transitions
 - `_fade_wrap()` in `screen_home.py` calls `wrap.setGraphicsEffect(None)` in the animation's `finished` signal
 - Never put `QGraphicsDropShadowEffect` on a `DiskCard` that has an opacity effect on its wrapper
 
@@ -323,6 +323,8 @@ Coverage is configured to exclude `app/ui/` (UI widgets aren't unit-tested). `my
 ---
 
 ## Build
+
+The Lumina logo lives in `assets/logo/lumina.svg` (and `lumina-small.svg` for ≤ 32 px). `python scripts/make_logo.py` renders every derived file: `lumina.ico`, `app/ui/assets/lumina.png` (window and title-bar icon through `app/ui/icons.py`), `assets/lumina.icns`, `assets/lumina.png`, `docs/assets/banner.png` and `docs/assets/social-preview.png`.
 
 The project includes `lumina.spec` (PyInstaller), `lumina.ico`, and a pre-compiled `lumina_engine.dll` (the old C bridge — unused). Build output goes to `build/` and `dist/`. The `stitch_export/` and `stitch_results/` folders appear to be export directories from a previous feature.
 
@@ -1110,6 +1112,17 @@ at their magic (257 / 32,769 bytes after the real start).
 - **Tests**: [tests/test_noise_filtering.py](tests/test_noise_filtering.py) — 32 tests with pure-Python builders (random data → 0 files; every signature followed by garbage → 0 files; camera JPEG with EXIF thumbnail; truncated photo then PNG; PNG CRC; GIF full of `0x3B`; TIFF LE/BE; MP3 with/without tags; ADTS; PE with resources; DLL; DOS MZ; Thumbs.db; Word; gzip/bzip2/xz/tar/ISO/RTF/7z/SWF/Ogg; `quick_reject`). Fixtures fixed: the JPEG test had a DQT one byte short, PNG tests used a header followed by zeros, the MPEG ES test had no picture after its sequence header.
 - **Verified** with real files (Pillow camera-style JPEGs with EXIF thumbnails and TIFFs, ffmpeg MP3/VBR/AAC/Ogg/Opus/AIFF/WavPack/FLV/MKV/WebM/TS/RM/SWF, LibreOffice `.doc` with a photo and `.xls`, distlib/ripgrep `.exe`, gzip/bzip2/xz/tar, `/bin/ls`) between random data: Python and native engines return the same 40 files, byte-exact except FLAC (no size field, estimate), RM (declares 10 bytes more than ffmpeg writes), RTF/tar (trailing newline / record padding left out); 32 MB of random data → 0 files (was 3,501).
 - **Test result**: 508 passed.
+
+### Objectif 23 — Logo, illustrated README, release pipeline
+
+- **Logo**: `assets/logo/*.svg` + [scripts/make_logo.py](scripts/make_logo.py) (ICO with 9 sizes, PNGs, ICNS, GitHub banner and social preview). `main.py` sets the window icon and, on Windows, an AppUserModelID so the taskbar shows it; the title bar shows the logo instead of the letter "L". The three specs bundle `app/ui/assets`.
+- **Demo + recorder**: [scripts/demo_disk.py](scripts/demo_disk.py) builds a 96 MiB MBR + FAT32 disk (procedural Pillow photos, deleted files, a deleted folder, carve-only JPEGs in the free tail). [scripts/make_screenshots.py](scripts/make_screenshots.py) drives the real `MainWindow` offscreen on it — imaging with simulated bad sectors, deep scan, recovery — and writes `docs/screenshots/*.png` and `docs/gifs/*.gif`. Disk lists, file dialogs and read speed are patched only inside that script. The scan stretch plays 3× faster in the GIF. The Python engine holds the GIL during carving: frequent UI grabs starve it, hence the paced reads in the recorder.
+- **Bugs found by the recording, fixed**: overlapping `_fade_to` transitions aborted PyQt6; `_ScanModeDialog._tb` used before assignment; results grid did not reflow (and lost the selection) when the detail panel opened; thumbnails ignored `data_runs`; `os.startfile` (Windows-only) replaced by `QDesktopServices`; scan-screen integrity labels now match the results screen; CLI `--quiet` printed INFO logs (the console handler now carries the level).
+- **FAT**: files inside a deleted folder are reported `deleted=True` (`in_deleted` carried through the walk stack).
+- **Packaging**: `pyproject.toml` gains `[build-system]`, package discovery limited to `app*`, package data (QSS, PNG, SVG) and a dynamic version, so `pip install .` installs the `lumina` command. `lumina.spec` embeds a Windows version resource built from `app/core/version.py`.
+- **Release**: [.github/workflows/release.yml](.github/workflows/release.yml) — on a `v*` tag, builds on windows-latest, refuses a tag that differs from `VERSION`, publishes `Lumina.exe` + `SHA256SUMS.txt` with notes from [scripts/release_notes.py](scripts/release_notes.py) (the `CHANGELOG.md` section, unwrapped). Tags with a suffix become pre-releases.
+- **Repo files**: new README (banner, badges, GIF tutorial, screenshots, rescue guide, CLI, roadmap), `CHANGELOG.md`, `CONTRIBUTING.md`, `SECURITY.md`, issue forms and PR template. The Jekyll `_config.yml`/`index.md` that sat in `.github/workflows/` (and failed as a workflow on every push) moved to `docs/`, which is now the Pages source.
+- **Tests**: `tests/test_release.py` (version single source, changelog section, notes), two UI tests (overlapping transitions, grid reflow), one FAT test (deleted folder).
 
 ### Update policy
 
