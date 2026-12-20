@@ -548,7 +548,11 @@ def test_results_grid_reflows_when_detail_panel_opens(qapp, tmp_path, monkeypatc
     wide = screen._last_grid_cols
     screen._thumbs[1].set_selected(True)
     screen._on_detail_requested(screen._thumbs[1].info)
-    QTest.qWait(100)
+    # The panel slides in: give a slow machine (Windows CI) up to 3 s.
+    for _ in range(60):
+        QTest.qWait(50)
+        if screen._last_grid_cols < wide:
+            break
     assert screen._last_grid_cols < wide
     assert screen._grid_scroll.horizontalScrollBar().maximum() == 0
     assert [t.is_selected() for t in screen._thumbs].count(True) == 1
