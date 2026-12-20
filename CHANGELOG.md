@@ -4,6 +4,17 @@ Les changements notables de Lumina sont listés ici, du plus récent au plus anc
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et les
 numéros de version suivent [Semantic Versioning](https://semver.org/lang/fr/).
 
+## [Non publié]
+
+### Corrigé
+
+- Un disque qui ne répond pas (vieux disque, système de fichiers abîmé) ne
+  bloque plus la liste des disques. Chaque lecteur est interrogé avec un délai
+  maximum ; un volume muet apparaît « ne répond pas » au lieu de tout figer, et
+  le disque physique reste listé même quand Windows n'arrive pas à lire ses
+  partitions (« Gestion des disques » bloquée sur « Connexion au service de
+  disque virtuel »).
+
 ## [2.0.0-rc2] — 2026-12-20
 
 Version de test de la 2.0.0, à essayer sur de vrais disques avant la version

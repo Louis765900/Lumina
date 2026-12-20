@@ -347,11 +347,14 @@ class ImagingDialog(QDialog):
     def _disk_label(d: dict) -> str:
         size = f"{d.get('size_gb', 0):.1f} Go"
         if d.get("kind") == "physical":
-            letters = ", ".join(d.get("letters") or []) or "aucune lettre"
+            letters = ", ".join(d.get("letters") or []) or (
+                "aucune lettre" if d.get("letters_known", True) else "lettre inconnue")
             label = f"{d.get('name')} · {size} · {d.get('interface')} · {letters}"
             if d.get("is_system"):
                 label += " · DISQUE SYSTÈME"
             return label
+        if d.get("responding") is False:
+            return f"Volume {d.get('device')} · ne répond pas (préférez le disque physique)"
         return f"Volume {d.get('device')} · {size} · {d.get('model', '')}"
 
     def _current_disk(self) -> dict | None:
@@ -408,6 +411,14 @@ class ImagingDialog(QDialog):
         d = self._current_disk()
         if d is None:
             QMessageBox.warning(self, "Lumina", "Choisissez un disque source.")
+            return
+        if d.get("responding") is False:
+            QMessageBox.warning(
+                self, "Lumina",
+                f"Windows n'arrive pas à lire le volume {d.get('device')}.\n\n"
+                "Choisissez plutôt le disque physique (« Disque physique N — … ») : "
+                "il est lu secteur par secteur, sans passer par le système de fichiers.",
+            )
             return
         dest = self._dst_edit.text().strip()
         if not dest:

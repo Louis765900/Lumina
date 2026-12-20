@@ -305,6 +305,9 @@ In `RepairScreen`, stats are rebuilt with `while self._stats_lay.count() > 1: ta
 ### ScanWorker cancel without blocking UI
 `_detach_worker()` disconnects signals, calls `stop()`, and uses `finished.connect(worker.deleteLater)`. Never call `worker.wait()` from the main thread — it blocks the event loop.
 
+### Disks that do not answer
+A dying disk blocks `GetVolumeInformationW`, `Get-Partition` and the whole Storage service for minutes. On Windows `list_disks()` probes each letter through `call_with_timeout()` (a stuck probe is never started twice; the volume is listed with `responding=False`), and `list_physical_disks()` runs `Win32_DiskDrive` and `Get-Partition` as two PowerShell processes, with per-letter IOCTL and `PhysicalDriveN` fallbacks. Never add a disk query without a timeout.
+
 ### `DiskDetector` returns logical drives (letters), not PhysicalDrive paths
 When passing a device to `FileCarver` or `_ExtractionWorker`, the code converts `"C:"` → `"\\.\C:"` using `_to_raw_device()` (in scan_worker.py) or an inline equivalent. Always check for this conversion before raw reads.
 

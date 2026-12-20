@@ -17,6 +17,7 @@ import logging
 import os
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 try:
@@ -26,10 +27,17 @@ except ImportError:  # pragma: no cover - psutil is a runtime dependency
 
 _log = logging.getLogger("lumina.disks")
 
-# One PowerShell call returns disks, their drive letters and the system disk.
-_PS_PHYSICAL = r"""
+# Two separate PowerShell calls. Get-Partition goes through the Storage
+# Management service, the one "Gestion des disques" waits on: a dying or slow
+# disk can block it for minutes. Win32_DiskDrive answers from the disk class
+# driver. Running them apart keeps the disk list when the partition query hangs.
+_PS_DISKS = r"""
 $ErrorActionPreference = 'SilentlyContinue'
-$disks = @(Get-CimInstance Win32_DiskDrive | Select-Object Index,Model,Size,InterfaceType,MediaType,SerialNumber,BytesPerSector)
+@(Get-CimInstance Win32_DiskDrive | Select-Object Index,Model,Size,InterfaceType,MediaType,SerialNumber,BytesPerSector) | ConvertTo-Json -Depth 3 -Compress
+"""
+
+_PS_PARTITIONS = r"""
+$ErrorActionPreference = 'SilentlyContinue'
 $parts = @()
 try {
   $parts = @(Get-Partition -ErrorAction Stop | Where-Object { $_.DriveLetter } |
@@ -37,8 +45,83 @@ try {
 } catch {}
 $sys = $null
 try { $sys = (Get-Partition -DriveLetter $env:SystemDrive.Substring(0,1) -ErrorAction Stop).DiskNumber } catch {}
-[pscustomobject]@{ disks = $disks; partitions = $parts; system = $sys } | ConvertTo-Json -Depth 4 -Compress
+[pscustomobject]@{ partitions = $parts; system = $sys } | ConvertTo-Json -Depth 4 -Compress
 """
+
+_DISKS_TIMEOUT_S = 20.0
+_PARTITIONS_TIMEOUT_S = 10.0
+_VOLUME_TIMEOUT_S = 4.0
+_MAX_PHYSICAL_PROBE = 16
+
+# Probes still blocked inside Windows, by key. A thread stuck in a kernel call
+# cannot be cancelled; while it is alive the same device is not probed again
+# (the Home and SD screens refresh every few seconds).
+_stuck: dict[str, threading.Thread] = {}
+_stuck_lock = threading.Lock()
+
+
+def call_with_timeout(key: str, fn, timeout: float):
+    """
+    Run ``fn()`` in a daemon thread and wait at most ``timeout`` seconds.
+
+    Returns ``(True, value)`` when it finished, ``(False, None)`` when it is
+    still running (or a previous call for ``key`` still is). Exceptions raised
+    by ``fn`` propagate.
+    """
+    with _stuck_lock:
+        previous = _stuck.get(key)
+        if previous is not None:
+            if previous.is_alive():
+                return False, None
+            del _stuck[key]
+
+    box: dict = {}
+
+    def runner() -> None:
+        try:
+            box["value"] = fn()
+        except BaseException as exc:  # re-raised in the caller
+            box["error"] = exc
+
+    thread = threading.Thread(target=runner, name=f"lumina-probe-{key}", daemon=True)
+    thread.start()
+    thread.join(timeout)
+    if thread.is_alive():
+        with _stuck_lock:
+            _stuck[key] = thread
+        _log.warning("%s did not answer within %.0f s", key, timeout)
+        return False, None
+    if "error" in box:
+        raise box["error"]
+    return True, box.get("value")
+
+
+def _run_powershell(script: str) -> subprocess.Popen:  # pragma: no cover - Windows only
+    return subprocess.Popen(
+        ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+
+
+def _collect_json(proc: subprocess.Popen, timeout: float):
+    """Wait for a PowerShell process; JSON output, or None on timeout/error."""
+    try:
+        out, _ = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        with contextlib.suppress(Exception):
+            proc.communicate(timeout=5)
+        return None
+    except Exception:
+        return None
+    out = (out or "").strip()
+    if not out:
+        return None
+    try:
+        return json.loads(out)
+    except ValueError:
+        return None
 
 
 def _as_list(value: object) -> list:
@@ -71,6 +154,9 @@ def parse_windows_physical(payload: dict) -> list[dict]:
     except (TypeError, ValueError):
         system_index = None
 
+    # Letters that could not be tied to a disk: a disk without letters may own them.
+    unmapped = list(payload.get("unmapped") or [])
+
     disks: list[dict] = []
     for d in _as_list(payload.get("disks")):
         try:
@@ -94,6 +180,7 @@ def parse_windows_physical(payload: dict) -> list[dict]:
             "kind": "physical",
             "index": index,
             "letters": disk_letters,
+            "letters_known": bool(disk_letters) or not unmapped,
             "is_system": system_index == index,
             "bytes_per_sector": int(d.get("BytesPerSector") or 512),
         })
@@ -151,10 +238,197 @@ def list_linux_block_devices(sys_block: str | Path = "/sys/block") -> list[dict]
     return disks
 
 
+# ── Windows volume probing ───────────────────────────────────────────────────
+
+_DRIVE_REMOVABLE = 2
+_DRIVE_FIXED = 3
+_DRIVE_CDROM = 5
+
+
+def _windows_drive_roots() -> list[tuple[str, int]]:  # pragma: no cover - Windows only
+    """Drive letters and their type. Neither call touches the disk."""
+    import ctypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+    kernel32.GetDriveTypeW.argtypes = [ctypes.c_wchar_p]
+    mask = kernel32.GetLogicalDrives()
+    roots = []
+    for i in range(26):
+        if mask & (1 << i):
+            root = f"{chr(65 + i)}:\\"
+            roots.append((root, int(kernel32.GetDriveTypeW(root))))
+    return roots
+
+
+def _windows_volume_info(root: str) -> tuple[str, int, int]:  # pragma: no cover - Windows only
+    """(filesystem, total bytes, used bytes). Blocks while the disk does not answer."""
+    import ctypes
+    import shutil
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+    with contextlib.suppress(Exception):
+        # No "insert a disk" / "drive not ready" message box from this thread.
+        old = ctypes.c_uint()
+        kernel32.SetThreadErrorMode(0x0001, ctypes.byref(old))
+    fs_name = ctypes.create_unicode_buffer(64)
+    ok = kernel32.GetVolumeInformationW(
+        ctypes.c_wchar_p(root), None, 0, None, None, None, fs_name, 64,
+    )
+    if not ok:
+        raise OSError(ctypes.get_last_error(), f"GetVolumeInformationW({root})")
+    usage = shutil.disk_usage(root)
+    return fs_name.value, usage.total, usage.used
+
+
+def volume_entries(roots, probe) -> list[dict]:
+    """
+    Logical volume dicts for ``roots`` (``[(root, drive_type)]``).
+
+    ``probe(root)`` returns ``(fs, total, used)``. It runs with a timeout: a
+    volume that does not answer (old disk, damaged filesystem) is listed with
+    ``responding=False`` instead of freezing the whole list. A volume whose
+    probe fails at once (empty card reader, CD drive without a disc) is left out.
+    """
+    disks: list[dict] = []
+    for root, drive_type in roots:
+        if drive_type not in (_DRIVE_REMOVABLE, _DRIVE_FIXED, _DRIVE_CDROM):
+            continue
+        device = root.rstrip("\\")
+        iface = "USB" if drive_type == _DRIVE_REMOVABLE else "SATA/NVMe"
+        try:
+            done, info = call_with_timeout(f"volume-{device}", lambda r=root: probe(r),
+                                           _VOLUME_TIMEOUT_S)
+        except Exception:
+            continue
+        if not done:
+            disks.append({
+                "device": device,
+                "name": f"Disque Local ({device}) — ne répond pas",
+                "size_gb": 0.0,
+                "used_gb": 0.0,
+                "size_bytes": 0,
+                "model": "Volume (ne répond pas)",
+                "interface": iface,
+                "kind": "logical",
+                "responding": False,
+            })
+            continue
+        fs, total, used = info
+        disks.append({
+            "device": device,
+            "name": f"Disque Local ({device})",
+            "size_gb": _gb(total),
+            "used_gb": _gb(used),
+            "size_bytes": total,
+            "model": f"Volume {fs}",
+            "interface": iface,
+            "kind": "logical",
+            "responding": True,
+        })
+    return disks
+
+
+def _windows_disk_number(letter: str) -> int | None:  # pragma: no cover - Windows only
+    """Physical disk number of a drive letter (IOCTL_STORAGE_GET_DEVICE_NUMBER)."""
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+    kernel32.CreateFileW.restype = wintypes.HANDLE
+    kernel32.CreateFileW.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+        wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE,
+    ]
+    kernel32.DeviceIoControl.argtypes = [
+        wintypes.HANDLE, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
+        ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD), ctypes.c_void_p,
+    ]
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = kernel32.CreateFileW(f"\\\\.\\{letter[0]}:", 0, 3, None, 3, 0, None)
+    if handle in (None, wintypes.HANDLE(-1).value):
+        return None
+    try:
+        buf = (wintypes.DWORD * 3)()
+        returned = wintypes.DWORD()
+        ok = kernel32.DeviceIoControl(handle, 0x2D1080, None, 0, ctypes.byref(buf),
+                                      ctypes.sizeof(buf), ctypes.byref(returned), None)
+        return int(buf[1]) if ok else None
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def _windows_partitions_fallback() -> dict:  # pragma: no cover - Windows only
+    """Letters → disk numbers without the Storage service, one letter at a time."""
+    parts, unmapped = [], []
+    for root, drive_type in _windows_drive_roots():
+        if drive_type not in (_DRIVE_REMOVABLE, _DRIVE_FIXED):
+            continue
+        letter = root[0]
+        stuck = _stuck.get(f"volume-{letter}:")
+        if stuck is not None and stuck.is_alive():
+            unmapped.append(f"{letter}:")
+            continue
+        try:
+            done, num = call_with_timeout(f"devnum-{letter}", lambda x=letter: _windows_disk_number(x), 3.0)
+        except Exception:
+            done, num = True, None
+        if done and num is not None:
+            parts.append({"DiskNumber": num, "DriveLetter": letter})
+        else:
+            unmapped.append(f"{letter}:")
+    system = None
+    sys_letter = (os.environ.get("SYSTEMDRIVE") or "C:")[0].upper()
+    for part in parts:
+        if part["DriveLetter"].upper() == sys_letter:
+            system = part["DiskNumber"]
+    return {"partitions": parts, "system": system, "unmapped": unmapped}
+
+
+def _windows_physical_fallback() -> list[dict]:  # pragma: no cover - Windows only
+    """PhysicalDrive0..15 measured directly when WMI does not answer."""
+    from app.core.platform import _win_ioctl_length
+
+    found = []
+    for n in range(_MAX_PHYSICAL_PROBE):
+        path = f"\\\\.\\PhysicalDrive{n}"
+        try:
+            done, size = call_with_timeout(f"phys-{n}", lambda p=path: _win_ioctl_length(p), 3.0)
+        except Exception:
+            continue
+        if done and size:
+            found.append({"Index": n, "Model": "modèle inconnu", "Size": size})
+    return found
+
+
+def _windows_physical_payload() -> dict:  # pragma: no cover - Windows only
+    disks_proc = _run_powershell(_PS_DISKS)
+    parts_proc = _run_powershell(_PS_PARTITIONS)
+    disks = _collect_json(disks_proc, _DISKS_TIMEOUT_S)
+    parts = _collect_json(parts_proc, _PARTITIONS_TIMEOUT_S)
+    if disks is None:
+        _log.warning("Win32_DiskDrive did not answer; probing PhysicalDrive0-%d",
+                     _MAX_PHYSICAL_PROBE - 1)
+        disks = _windows_physical_fallback()
+    if isinstance(parts, dict):
+        payload = {"partitions": parts.get("partitions"), "system": parts.get("system")}
+    else:
+        _log.warning("Get-Partition did not answer; mapping drive letters one by one")
+        payload = _windows_partitions_fallback()
+    payload["disks"] = disks
+    return payload
+
+
 class DiskDetector:
     @staticmethod
     def list_disks() -> list[dict]:
         """Returns the logical volumes detected on the system."""
+        if sys.platform == "win32":
+            try:
+                return volume_entries(_windows_drive_roots(), _windows_volume_info)
+            except Exception as exc:
+                _log.warning("Volume listing failed: %s", exc)
+                return []
+
         if psutil is None:
             return []
 
@@ -202,19 +476,13 @@ class DiskDetector:
         """
         Returns whole physical disks. On Windows this lists every
         ``\\\\.\\PhysicalDriveN`` even when Windows gave it no drive letter
-        (unreadable partition table, unknown filesystem, …).
+        (unreadable partition table, unknown filesystem, …) and even when a
+        dying disk blocks the Storage service ("Gestion des disques" stuck on
+        "Connexion au service de disque virtuel").
         """
         if sys.platform == "win32":
             try:
-                proc = subprocess.run(
-                    ["powershell", "-NoProfile", "-NonInteractive", "-Command", _PS_PHYSICAL],
-                    capture_output=True, text=True, timeout=25,
-                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                )
-                out = proc.stdout.strip()
-                if not out:
-                    return []
-                return parse_windows_physical(json.loads(out))
+                return parse_windows_physical(_windows_physical_payload())
             except Exception as exc:
                 _log.warning("Physical disk listing failed: %s", exc)
                 return []

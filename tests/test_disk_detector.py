@@ -61,13 +61,15 @@ class TestDiskDetector:
 
     def test_empty_when_all_fail(self):
         """When psutil fails, list_disks() returns an empty list (no fake fallback)."""
-        with patch("app.core.disk_detector.psutil.disk_partitions", side_effect=Exception):
+        with patch("app.core.disk_detector.psutil.disk_partitions", side_effect=Exception), \
+                patch("app.core.disk_detector._windows_drive_roots", side_effect=Exception):
             result = DiskDetector.list_disks()
             assert result == []
 
     def test_no_physicaldrive0_fallback_when_no_partition_detected(self):
         """No detected volume must not invent a default physical disk."""
-        with patch("app.core.disk_detector.psutil.disk_partitions", return_value=[]):
+        with patch("app.core.disk_detector.psutil.disk_partitions", return_value=[]), \
+                patch("app.core.disk_detector._windows_drive_roots", return_value=[]):
             result = DiskDetector.list_disks()
         assert result == []
         assert all(d.get("device") != r"\\.\PhysicalDrive0" for d in result)
