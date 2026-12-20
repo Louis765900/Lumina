@@ -14,6 +14,38 @@ _extra_binaries = [(_rust_helper, 'native/lumina_scan')]
 
 _extra_datas = [('app/ui/styles.qss', 'app/ui'), ('app/ui/assets', 'app/ui/assets')]
 
+
+def _version_resource():
+    """Windows file properties (Details tab), from app/core/version.py."""
+    import re
+
+    from PyInstaller.utils.win32.versioninfo import (
+        FixedFileInfo, StringFileInfo, StringStruct, StringTable,
+        VarFileInfo, VarStruct, VSVersionInfo,
+    )
+
+    with open('app/core/version.py', encoding='utf-8') as f:
+        version = re.search(r'VERSION = "([^"]+)"', f.read()).group(1)
+    numbers = tuple(int(n) for n in re.findall(r'\d+', version)[:4])
+    numbers = (numbers + (0, 0, 0, 0))[:4]
+    strings = {
+        'CompanyName': 'Lumina',
+        'FileDescription': 'Lumina - recuperation de donnees',
+        'FileVersion': version,
+        'InternalName': 'Lumina',
+        'LegalCopyright': 'Lumina contributors',
+        'OriginalFilename': 'Lumina.exe',
+        'ProductName': 'Lumina',
+        'ProductVersion': version,
+    }
+    return VSVersionInfo(
+        ffi=FixedFileInfo(filevers=numbers, prodvers=numbers),
+        kids=[
+            StringFileInfo([StringTable('040C04B0', [StringStruct(k, v) for k, v in strings.items()])]),
+            VarFileInfo([VarStruct('Translation', [0x040C, 1200])]),
+        ],
+    )
+
 # Plugin carvers are discovered via pkgutil.iter_modules at runtime.
 # PyInstaller needs both explicit hiddenimports AND the .py source files on disk
 # so iter_modules() can still enumerate them inside the frozen bundle.
@@ -73,5 +105,6 @@ exe = EXE(
     codesign_identity=None,
     entitlements_file=None,
     icon='lumina.ico',
+    version=_version_resource(),
     uac_admin=True,
 )

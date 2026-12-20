@@ -5,7 +5,8 @@ from PyInstaller.utils.hooks import collect_submodules, collect_data_files
 
 block_cipher = None
 APP_NAME = "Lumina"
-APP_VERSION = "1.1.0"
+with open("app/core/version.py", encoding="utf-8") as _f:
+    APP_VERSION = _f.read().split('VERSION = "', 1)[1].split('"', 1)[0]
 
 # Native helper (Rust, no .exe suffix on POSIX). Optional: only embed when built.
 _extra_binaries = []

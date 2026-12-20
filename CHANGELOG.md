@@ -1,0 +1,89 @@
+# Journal des modifications
+
+Les changements notables de Lumina sont listés ici, du plus récent au plus ancien.
+Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et les
+numéros de version suivent [Semantic Versioning](https://semver.org/lang/fr/).
+
+## [2.0.0] — non publiée
+
+La version qui vise un cas réel : récupérer les photos et vidéos d'un vieux
+disque IDE de 2001 branché par un adaptateur USB.
+
+### Ajouté
+
+- **Image disque** (*Outils avancés* et `lumina image`) : copie en quatre passes
+  à la manière de `ddrescue` (copie, remplissage, découpage secteur par secteur,
+  nouvelles tentatives). Carte des secteurs en direct, reprise après un arrêt
+  grâce au fichier `.map.json`, arrêt propre si le disque ne répond plus pendant
+  60 secondes, refus d'écrire l'image sur le disque source. Bouton *Analyser cette
+  image* à la fin.
+- **Disques physiques** : liste des disques entiers, y compris ceux sans lettre
+  (`lumina list-disks --physical`).
+- **Partitions** : lecture des tables MBR, MBR étendues (EBR) et GPT. Un disque
+  entier ou son image est analysé partition par partition.
+- **FAT12 et FAT16**, et FAT32 réécrit : fichiers fragmentés suivis cluster par
+  cluster, fichiers et dossiers supprimés, noms longs retrouvés (première lettre
+  comprise grâce à la somme de contrôle), date de modification.
+- **Tailles exactes** en suivant la structure des fichiers : JPEG (la miniature
+  EXIF ne coupe plus la photo), PNG, GIF, TIFF et RAW, MP4, AVI, WAV, WebP, WMV,
+  WMA, MPEG-1/2, VOB, BMP, MP3, AAC, Ogg, FLV, MKV, MPEG-TS, PE (`.exe`, `.dll`),
+  documents Office anciens, gzip, bzip2, xz, 7z, tar, ISO, RTF…
+- **Anciennes vidéos QuickTime** `.mov` sans en-tête `ftyp` (appareils photo et
+  QuickTime d'avant 2005).
+- **Logo** et icône de l'application (exécutable, fenêtre, barre des tâches).
+- **README illustré** : captures d'écran et animations produites par
+  `scripts/make_screenshots.py` sur un disque de démonstration
+  (`scripts/demo_disk.py`).
+- Fichiers de projet : `CONTRIBUTING.md`, `SECURITY.md`, modèles d'issues et de
+  pull requests, site GitHub Pages dans `docs/`.
+
+### Modifié
+
+- **Moins de faux fichiers** : une signature n'est gardée que si la structure du
+  fichier est cohérente. Sur 32 Mo de données aléatoires, Lumina trouvait
+  3 501 fichiers ; il n'en trouve plus aucun.
+- Les fichiers contenus dans un autre (images d'une vidéo MJPEG, miniatures,
+  images d'un document Word, icônes d'un programme) ne sont plus comptés à part.
+- Récupération : les fichiers fragmentés sont reconstitués morceau par morceau,
+  les noms et dossiers d'origine sont conservés, les fichiers sont coupés à leur
+  taille exacte. La limite de 500 Mo par fichier de la ligne de commande a disparu.
+- Les fichiers d'un dossier supprimé sont marqués comme supprimés.
+- Le scan rapide fonctionne avec tous les systèmes de fichiers reconnus, pas
+  seulement NTFS.
+- Moteur natif : les candidats sont vérifiés sur 64 Ko avant de lire plus loin
+  (de 14 à 100 Mo/s sur une image mixte de 458 Mo).
+- Les libellés d'intégrité de l'écran de scan sont les mêmes que ceux des résultats.
+
+### Corrigé
+
+- Plantage quand deux transitions d'écran se chevauchaient.
+- Plantage à l'ouverture de la fenêtre de choix du mode de scan (barre de titre).
+- La grille des résultats se réorganise à l'ouverture du panneau de détails, sans
+  barre de défilement horizontale ni perte de la sélection.
+- Miniatures des fichiers fragmentés.
+- Ouverture du dossier de récupération hors de Windows.
+- `lumina scan --mode quick` ignorait le système de fichiers.
+- `lumina scan image.img` sous Windows ouvrait le disque entier au lieu du fichier.
+- `lumina scan --quiet` affichait encore les journaux.
+- Les deux derniers caractères de chaque entrée de nom long FAT étaient perdus.
+
+## [2.0.0-rc1] — 2026-05-06
+
+- Interface entièrement revue, modules optionnels (index SQLite, score
+  d'intégrité, filtres, rapports, santé du disque), script de construction
+  `scripts/build.py` et intégration continue Windows.
+
+## [1.1.0] — 2026-05-04
+
+- Builds Windows, macOS et Linux produits par GitHub Actions (macOS non signé),
+  script `scripts/build.py` unique, installation Linux.
+- Moteur natif Rust pour les images disque, parseurs ext4, HFS+, exFAT et APFS
+  (détection), ligne de commande, réparation JPEG et MP4.
+
+## [1.0.0]
+
+- Première version : scan rapide NTFS, scan complet par signatures, assistant de
+  premier lancement, garde-fous de récupération.
+
+[2.0.0]: https://github.com/Louis765900/Lumina/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/Louis765900/Lumina/releases/tag/v1.1.0

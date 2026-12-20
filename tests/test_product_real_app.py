@@ -470,7 +470,7 @@ def test_scan_screen_live_table_release_guard(qapp):
     from app.ui.screen_scan import ScanScreen
 
     screen = ScanScreen()
-    assert VERSION == "2.0.0-rc1"
+    assert VERSION == "2.0.0"
     assert screen._MAX_LOG_ROWS == 800
     assert [
         screen._log_table.horizontalHeaderItem(i).text()
@@ -498,7 +498,7 @@ def test_scan_screen_live_table_release_guard(qapp):
     last_row = screen._log_table.rowCount() - 1
     assert screen._log_table.item(last_row, 1).toolTip() == long_name
     assert screen._log_table.item(last_row, 3).text() == "1 Ko"
-    assert screen._log_table.item(last_row, 4).text() == "OK"
+    assert screen._log_table.item(last_row, 4).text() == "Excellent"
 
     sidebar = Sidebar()
     labels = [lbl.text() for lbl in sidebar.findChildren(QLabel)]
