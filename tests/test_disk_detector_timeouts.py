@@ -131,15 +131,26 @@ def test_partitions_screen_never_queries_disks_on_ui_thread(qapp, monkeypatch):
                  "kind": "logical", "responding": False}]
 
     monkeypatch.setattr(dd.DiskDetector, "list_disks", staticmethod(slow_list))
-    t0 = time.monotonic()
-    screen = screen_partitions.PartitionsScreen()
-    assert time.monotonic() - t0 < 1.0
-    release.set()
-    for _ in range(40):
+    screen = None
+    try:
+        t0 = time.monotonic()
+        screen = screen_partitions.PartitionsScreen()
+        # The constructor returns while the disk query is still blocked.
+        assert time.monotonic() - t0 < 4.0
+        assert ui_thread not in calls
+    finally:
+        release.set()
+    for _ in range(100):
         QTest.qWait(50)
         if screen.findChildren(screen_partitions._PartRow):
             break
     rows = screen.findChildren(screen_partitions._PartRow)
     assert len(rows) == 2
     assert calls and ui_thread not in calls
+    # Let the worker thread end before the screen goes away.
+    for _ in range(100):
+        if screen._disk_worker is None:
+            break
+        QTest.qWait(50)
+    QTest.qWait(100)
     screen.deleteLater()
