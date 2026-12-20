@@ -6,6 +6,14 @@ numéros de version suivent [Semantic Versioning](https://semver.org/lang/fr/).
 
 ## [Non publié]
 
+### Ajouté
+
+- Bouton « Protéger le disque » dans « Créer une image disque » (Windows) :
+  Lumina retire la lettre du vieux disque et empêche Windows de l'ouvrir tout
+  seul pendant la copie, pour que l'Explorateur ne le bloque plus et ne le
+  fatigue plus. Tout est rétabli à la fermeture de la fenêtre (ou au
+  lancement suivant après un plantage).
+
 ### Corrigé
 
 - Un disque qui ne répond pas (vieux disque, système de fichiers abîmé) ne

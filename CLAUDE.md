@@ -308,6 +308,8 @@ In `RepairScreen`, stats are rebuilt with `while self._stats_lay.count() > 1: ta
 ### Disks that do not answer
 A dying disk blocks `GetVolumeInformationW`, `Get-Partition` and the whole Storage service for minutes. On Windows `list_disks()` probes each letter through `call_with_timeout()` (a stuck probe is never started twice; the volume is listed with `responding=False`), and `list_physical_disks()` runs `Win32_DiskDrive` and `Get-Partition` as two PowerShell processes, with per-letter IOCTL and `PhysicalDriveN` fallbacks. Never add a disk query without a timeout.
 
+The imaging dialog's "Protéger le disque" button (`app/core/mount_guard.py`) runs `mountvol X: /D` on the old disk's letters and `mountvol /N`, so Windows stops mounting and re-reading the disk during the copy. `mountvol /E` is run when the dialog ends (`done()`/`closeEvent`) and at startup when the marker `automount_disabled.flag` is left in the settings folder.
+
 ### `DiskDetector` returns logical drives (letters), not PhysicalDrive paths
 When passing a device to `FileCarver` or `_ExtractionWorker`, the code converts `"C:"` → `"\\.\C:"` using `_to_raw_device()` (in scan_worker.py) or an inline equivalent. Always check for this conversion before raw reads.
 

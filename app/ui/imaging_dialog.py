@@ -32,7 +32,8 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from app.core.disk_detector import DiskDetector
+from app.core import mount_guard
+from app.core.disk_detector import DiskDetector, call_with_timeout
 from app.core.imaging import (
     BAD,
     FINISHED,
@@ -103,15 +104,34 @@ class _ListWorker(QThread):
     done = pyqtSignal(list, list)
 
     def run(self) -> None:
-        try:
-            physical = DiskDetector.list_physical_disks()
-        except Exception:
-            physical = []
+        # Volumes first: a volume that does not answer is then known, and the
+        # letter mapping of the physical listing skips it instead of waiting.
         try:
             logical = DiskDetector.list_disks()
         except Exception:
             logical = []
+        try:
+            physical = DiskDetector.list_physical_disks()
+        except Exception:
+            physical = []
         self.done.emit(physical, logical)
+
+
+class _ProtectWorker(QThread):
+    """Runs mountvol off the UI thread (it waits up to 20 s per call)."""
+
+    done = pyqtSignal(bool, list)
+
+    def __init__(self, letters: list[str]) -> None:
+        super().__init__()
+        self._letters = letters
+
+    def run(self) -> None:
+        try:
+            off, failed = mount_guard.protect(self._letters)
+        except Exception:
+            off, failed = False, list(self._letters)
+        self.done.emit(off, failed)
 
 
 class _ImagingWorker(QThread):
@@ -261,6 +281,26 @@ class ImagingDialog(QDialog):
         self._src_info.setStyleSheet(f"color: {SUB}; font-size: 11px;")
         root.addWidget(self._src_info)
 
+        # ── Protection (Windows) ──────────────────────────────────────────
+        self._protected = False
+        self._protect_worker: _ProtectWorker | None = None
+        prot_row = QHBoxLayout()
+        self._protect_lbl = QLabel(
+            "Vieux disque ? Empêchez Windows de l'ouvrir pendant la copie : "
+            "il ne sera plus bloqué ni fatigué par l'Explorateur."
+        )
+        self._protect_lbl.setWordWrap(True)
+        self._protect_lbl.setStyleSheet("font-size: 11px;")
+        prot_row.addWidget(self._protect_lbl, 1)
+        self._protect_btn = QPushButton("Protéger le disque")
+        self._protect_btn.clicked.connect(self._on_protect)
+        prot_row.addWidget(self._protect_btn)
+        self._protect_box = QWidget()
+        self._protect_box.setLayout(prot_row)
+        prot_row.setContentsMargins(0, 0, 0, 0)
+        self._protect_box.setVisible(mount_guard.supported())
+        root.addWidget(self._protect_box)
+
         # ── Progress ──────────────────────────────────────────────────────
         self._phase_lbl = QLabel("En attente.")
         self._phase_lbl.setStyleSheet("font-weight: 700;")
@@ -320,7 +360,7 @@ class ImagingDialog(QDialog):
         if self._list_worker is not None and self._list_worker.isRunning():
             return
         self._src_combo.clear()
-        self._src_combo.addItem("Recherche des disques…", None)
+        self._src_combo.addItem("Recherche des disques… (jusqu'à une minute)", None)
         self._src_combo.setEnabled(False)
         self._refresh_btn.setEnabled(False)
         self._list_worker = _ListWorker()
@@ -342,6 +382,13 @@ class ImagingDialog(QDialog):
                 self._src_combo.setCurrentIndex(i)
                 break
         self._on_source_changed()
+        stuck = self._stuck_letters()
+        if stuck and not self._protected:
+            self._protect_lbl.setText(
+                f"⚠ Windows n'arrive pas à lire {', '.join(stuck)} : il bloque sur ce disque. "
+                "Cliquez sur « Protéger le disque » avant de démarrer la copie."
+            )
+            self._protect_lbl.setStyleSheet(f"font-size: 11px; color: {ERR}; font-weight: 700;")
 
     @staticmethod
     def _disk_label(d: dict) -> str:
@@ -356,6 +403,73 @@ class ImagingDialog(QDialog):
         if d.get("responding") is False:
             return f"Volume {d.get('device')} · ne répond pas (préférez le disque physique)"
         return f"Volume {d.get('device')} · {size} · {d.get('model', '')}"
+
+    def _stuck_letters(self) -> list[str]:
+        return [d["device"] for d in self._disks
+                if d.get("kind") == "logical" and d.get("responding") is False]
+
+    def _letters_to_hide(self) -> list[str]:
+        letters = list(self._stuck_letters())
+        d = self._current_disk()
+        if d and d.get("kind") == "physical" and not d.get("is_system"):
+            letters += [x for x in d.get("letters") or [] if x not in letters]
+        return letters
+
+    def _on_protect(self) -> None:
+        letters = self._letters_to_hide()
+        what = (f"retirer la lettre {', '.join(letters)} du vieux disque (rien n'est écrit "
+                "sur le disque, seul Windows oublie la lettre) ;\n• " if letters else "")
+        ans = QMessageBox.question(
+            self, "Protéger le disque",
+            "Windows essaie sans arrêt d'ouvrir le vieux disque, ce qui le bloque et le "
+            "fatigue. Lumina va :\n\n• " + what +
+            "empêcher Windows d'ouvrir tout seul les disques que vous branchez, le temps "
+            "de la copie.\n\nTout redevient normal quand vous fermez cette fenêtre.\n\n"
+            "Continuer ?",
+        )
+        if ans != QMessageBox.StandardButton.Yes:
+            return
+        self._protect_btn.setEnabled(False)
+        self._protect_lbl.setText("Protection en cours…")
+        self._protect_worker = _ProtectWorker(letters)
+        self._protect_worker.done.connect(self._on_protected)
+        self._protect_worker.start()
+
+    def _on_protected(self, off: bool, failed: list) -> None:
+        self._protect_btn.setEnabled(True)
+        if not off:
+            self._protect_lbl.setText(
+                "La protection n'a pas pu être activée. Vous pouvez quand même lancer la copie."
+            )
+            self._protect_lbl.setStyleSheet(f"font-size: 11px; color: {ERR};")
+            return
+        self._protected = True
+        self._protect_btn.setEnabled(False)
+        self._protect_btn.setText("Disque protégé")
+        self._protect_lbl.setText(
+            "🛡 Protection active : Windows n'ouvre plus le vieux disque. "
+            "Elle sera retirée à la fermeture de cette fenêtre."
+        )
+        self._protect_lbl.setStyleSheet(f"font-size: 11px; color: {OK}; font-weight: 700;")
+        note = ""
+        if failed:
+            note = (f"\n\n(La lettre {', '.join(failed)} n'a pas pu être retirée : "
+                    "le débranchement suffit en général.)")
+        QMessageBox.information(
+            self, "Débranchez puis rebranchez le disque",
+            "Dernière étape :\n\n"
+            "1. Débranchez le câble USB du vieux disque.\n"
+            "2. Attendez 10 secondes.\n"
+            "3. Rebranchez-le.\n"
+            "4. Attendez 30 secondes que le disque tourne.\n\n"
+            "Cliquez ensuite sur OK : Lumina recherchera le disque." + note,
+        )
+        self._refresh_disks()
+
+    def _restore_windows(self) -> None:
+        if self._protected:
+            mount_guard.restore()
+            self._protected = False
 
     def _current_disk(self) -> dict | None:
         data = self._src_combo.currentData()
@@ -458,7 +572,11 @@ class ImagingDialog(QDialog):
             if ans != QMessageBox.StandardButton.Yes:
                 return
 
-        size = device_size(source) or int(d.get("size_bytes") or 0)
+        try:
+            done, measured = call_with_timeout(f"size-{source}", lambda: device_size(source), 10.0)
+        except Exception:
+            done, measured = False, 0
+        size = (measured if done else 0) or int(d.get("size_bytes") or 0)
         try:
             check_destination(
                 source, dest_path, size,
@@ -604,6 +722,7 @@ class ImagingDialog(QDialog):
                 self._on_stop()
             event.ignore()
             return
+        self._restore_windows()
         event.accept()
 
     def reject(self) -> None:
@@ -612,3 +731,8 @@ class ImagingDialog(QDialog):
             self.close()
             return
         super().reject()
+
+    def done(self, result: int) -> None:
+        # accept() ("Analyser cette image") and reject() both end here.
+        self._restore_windows()
+        super().done(result)

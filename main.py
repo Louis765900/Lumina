@@ -79,6 +79,15 @@ def main():
             request_elevation(params)
         sys.exit(0)
 
+    # A crash during a disk rescue may have left Windows' automatic mounting off.
+    try:
+        from app.core import mount_guard
+
+        if mount_guard.supported():
+            mount_guard.restore()
+    except Exception:
+        pass
+
     from app.ui.setup_wizard import ensure_setup_complete
 
     if not ensure_setup_complete():
