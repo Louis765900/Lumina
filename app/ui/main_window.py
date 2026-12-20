@@ -673,6 +673,7 @@ class MainWindow(QMainWindow):
         self._home.disk_selected.connect(self._go_scan)
         self._home.history_scan_requested.connect(self._go_results)
         self._sd.disk_selected.connect(self._go_scan)
+        self._tools.scan_image_requested.connect(self._go_scan)
         self._scan.scan_finished.connect(self._go_results)
         self._scan.scan_cancelled.connect(self.show_home)
         self._results.new_scan_requested.connect(self.show_home)

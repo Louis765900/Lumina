@@ -52,13 +52,31 @@ Use this checklist before distributing a build.
 - Confirm the folder is created if missing.
 - Confirm extracted files are written and the last folder is remembered.
 
-## 8. Logs
+## 8. Disk Imaging (old or fragile disk)
+
+Reference case: IDE disk (e.g. Maxtor 2001) behind a USB-to-SATA/IDE adapter.
+
+- Power the IDE disk with the adapter's 12 V brick (Molex); set the jumper to **Master**.
+- Listen: if the disk clicks or beeps, unplug immediately and do not image it.
+- Outils → **Créer une image disque**.
+- Confirm the disk is listed as `Disque physique N — … · USB`, even when Windows gave it no letter.
+- Confirm the system disk is labelled `DISQUE SYSTÈME` and asks for confirmation.
+- Choose an image path on the source disk's own letter: confirm it is refused.
+- Choose an image path on another disk and start.
+- Confirm the sector map fills green, the speed is plausible (≈ 15–40 Mo/s for a 2001 IDE disk), and read errors appear in red/amber.
+- Click **Arrêter** mid-way, close Lumina, reopen, pick the same image: confirm **Reprendre** continues instead of restarting.
+- Unplug the adapter during a copy: confirm Lumina reports that the disk no longer answers (after at most 60 s) and that resuming works after replugging.
+- When finished, click **Analyser cette image**: confirm the scan-mode dialog opens on the image and the scan runs (native engine in `auto`).
+- CLI equivalent: `python -m app.cli.main list-disks --physical`, then
+  `python -m app.cli.main image \\.\PhysicalDrive1 D:\maxtor.img`.
+
+## 9. Logs
 
 - Open `logs/lumina.log`.
 - Confirm scan engine, source, destination, recovered counts, and errors are logged.
 - Confirm the app still launches if `logs` is temporarily read-only or unavailable.
 
-## 9. Packaging
+## 10. Packaging
 
 - Confirm `dist/Lumina.exe` exists.
 - Confirm the bundle includes:

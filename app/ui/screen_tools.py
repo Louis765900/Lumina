@@ -54,6 +54,19 @@ _FONT = "'Segoe UI', Arial"
 # Outils — (title, desc, badge, available, detail, action_id|None)
 _TOOLS = [
     (
+        "Créer une image disque",
+        "Copiez un disque ancien ou fragile une seule fois, puis analysez la copie.",
+        "Sauvegarde",
+        True,
+        "Copie complète du disque, secteur par secteur, vers un fichier .img.\n\n"
+        "- Recommandé pour les disques anciens, lents ou qui font du bruit\n"
+        "- Le disque est lu une seule fois ; les analyses se font sur la copie\n"
+        "- Les secteurs illisibles sont sautés puis retentés un par un à la fin\n"
+        "- Arrêt et reprise possibles à tout moment (carte de progression .map.json)\n"
+        "- Fonctionne aussi pour les disques sans lettre de lecteur",
+        "launch_imaging",
+    ),
+    (
         "Analyseur hexadécimal",
         "Explorez le contenu brut de votre disque octet par octet.",
         "Avancé",
@@ -490,6 +503,8 @@ _LOGS_DIR = pathlib.Path(__file__).parent.parent.parent / "logs"
 
 
 class ToolsScreen(QWidget):
+    scan_image_requested = pyqtSignal(dict)
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setStyleSheet(f"background-color: {_CARD};")
@@ -582,6 +597,16 @@ class ToolsScreen(QWidget):
             "Erreur S.M.A.R.T.",
             f"Impossible de lire les données disque :\n{msg}",
         )
+
+    # ── Image disque ──────────────────────────────────────────────────────────
+
+    def _launch_imaging(self):
+        from app.ui.imaging_dialog import ImagingDialog
+
+        dlg = ImagingDialog(self)
+        dlg.exec()
+        if dlg.scan_request:
+            self.scan_image_requested.emit(dlg.scan_request)
 
     # ── Reparation de fichiers ─────────────────────────────────────────────
 

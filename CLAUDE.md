@@ -996,6 +996,27 @@ rewrites), `app/core/repair/jpeg_repair.py` (`diagnose_jpeg` added),
 `app/core/platform.py` abstraction is in place; only the PyInstaller specs
 and packaging scripts are missing.
 
+### Objectif 18 — Disk imaging (ddrescue-style) + physical disk detection
+
+Motivation: the reference rescue case is a 2001 Maxtor IDE disk behind a
+USB-to-SATA/IDE adapter. An old disk must be read **once** into an image;
+every scan then runs on the image (which is also the only source the fast
+native engine accepts).
+
+- **Added**: [app/core/imaging.py](app/core/imaging.py) — `DiskImager`, `RangeMap`, `check_destination`.
+  - Four passes: `copy` (1 MiB blocks, exponential skip on error *and* on slow reads), `fill` (areas skipped by `copy`), `split` (failed blocks re-read sector by sector), `retry` (bad sectors re-read `retries` times).
+  - Map statuses use ddrescue letters: `?` non-tried, `*` non-trimmed, `+` finished, `-` bad. Persisted atomically every 2 s to `<image>.map.json`; a run resumes from it.
+  - Reads go through `_TimedReader` (one helper thread): a source silent for `read_timeout_s` (60 s) raises `DeviceStalledError` with the map saved, instead of freezing.
+  - Unreadable sectors stay zero in the image; a fresh run truncates an existing image first so old bytes never survive.
+  - `check_destination()` refuses: the source file itself, a directory, a missing parent, a destination on a volume of the source disk (`source_letters`), not enough free space.
+- **Added**: `device_size()` in [app/core/platform.py](app/core/platform.py) — regular file size, IOCTL_DISK_GET_LENGTH_INFO on Windows raw devices (lseek returns 0 there), lseek elsewhere.
+- **Modified**: [app/core/disk_detector.py](app/core/disk_detector.py) — `list_physical_disks()`: Windows via one PowerShell call (Win32_DiskDrive + Get-Partition letters + system disk), Linux via `/sys/block`. Entries carry `kind="physical"`, `letters`, `is_system`, `bytes_per_sector`. Logical entries now carry `kind="logical"`. `psutil` import is guarded.
+- **Added**: [app/ui/imaging_dialog.py](app/ui/imaging_dialog.py) — source picker (physical disks first, USB pre-selected), destination picker, live sector map (`_MapBar`), stats, stop/resume prompts, stalled-device guidance, **Analyser cette image** → `ToolsScreen.scan_image_requested(dict)` → `MainWindow._go_scan`.
+- **Modified**: [app/ui/screen_tools.py](app/ui/screen_tools.py) (new first tool card), [app/ui/main_window.py](app/ui/main_window.py) (signal wiring), [app/cli/main.py](app/cli/main.py) (`image` subcommand, `list-disks --physical`), [MANUAL_TESTING.md](MANUAL_TESTING.md) (section 8).
+- **Tests**: [tests/test_imaging.py](tests/test_imaging.py) — 31 tests (RangeMap, clean/bad/flaky sectors, slow-read skipping, per-sector cost of a bad sector, stop + resume without re-reading, stalled device + resume, map/size mismatch, fresh-run zeroing, destination guards, PowerShell/sysfs parsing). Imaging a 512 MB file runs at ~870 MB/s, so the disk is always the bottleneck.
+- **Known follow-ups**: FAT32/exFAT/ext4 parsers do not read the MBR, so on a whole-disk image only NTFS gets filesystem enumeration (others fall back to carving); not yet tested on real Windows hardware.
+- **Test result**: 396 passed, 1 skipped (non-PyQt-event-loop suite).
+
 ### Update policy
 
 Append a new section to this changelog **every time a major implementation is finished**. Keep each entry to: what was added, files touched, key architectural decisions validated.
