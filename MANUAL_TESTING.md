@@ -74,6 +74,7 @@ Reference case: IDE disk (e.g. Maxtor 2001) behind a USB-to-SATA/IDE adapter.
 - Run **Scan Rapide** on the image first: the FAT32/NTFS partitions of the disk are read, files come back with their names and folders (deleted ones marked `DEL`).
 - Then run **Scan Complet**: confirm files already named by the filesystem are not listed a second time as `f0000xxx.jpg`.
 - Recover a few photos and a video: confirm they open, keep their folder tree, and that two files with the same name do not overwrite each other (`name (2).jpg`).
+- If the disk held camera videos from before ~2005 (`.MOV`, QuickTime): confirm Scan Complet lists them as `MOV` with integrity 100 and that the recovered files play in VLC. They must not also appear as hundreds of separate JPG frames.
 - CLI equivalent: `python -m app.cli.main list-disks --physical`, then
   `python -m app.cli.main image \\.\PhysicalDrive1 D:\maxtor.img`.
 

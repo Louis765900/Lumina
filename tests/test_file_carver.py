@@ -1169,7 +1169,9 @@ class TestChantier2CarverIntegration:
             # Absolute offset points to the box start (4 bytes before "ftyp").
             assert hit["offset"] == 512
             assert hit["integrity"] == 100
-            assert hit["size_kb"] == max(1, len(data) // 1024)
+            # Measured through the source: exact bytes, KiB rounded up.
+            assert hit["size_bytes"] == len(data)
+            assert hit["size_kb"] == -(-len(data) // 1024)
         finally:
             os.unlink(path)
 

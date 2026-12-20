@@ -1068,6 +1068,22 @@ sizes were rounded down to the KiB.
 - **Verified** on an image built with `sfdisk` + `mkfs.vfat` + mtools (FAT32 at sector 63 + FAT16 logical partition): every file byte-identical, deleted `Noël 2003.jpg` recovered with its full name; ScanWorker quick/deep (Python and native) return the 9 named files and no carved duplicates. 20,000 files enumerate in 0.74 s.
 - **Test result**: 458 passed.
 
+### Objectif 21 — Old QuickTime .mov (no `ftyp`) + MP4 sized through the source
+
+Before: only `ftyp<brand>` was a video signature, so QuickTime files written by
+cameras and QuickTime Player before ~2005 (`mdat…moov`, `moov…mdat`,
+`wide mdat…`, `pnot PICT…`) were never found — only their MJPEG frames came
+out as hundreds of JPGs. MP4 sizes were computed from the scan block alone and
+nothing inside an MP4 was claimed.
+
+- **Added**: [_bmff.py](app/plugins/carvers/_bmff.py) — shared atom walker through `SourceView`: `walk_top_level()` (strict top-level whitelist, stops at a second `ftyp`/`moov` or at a new `mdat`/`wide`/`pnot` once the movie is complete, marks truncation and size-0 atoms), `moov_looks_valid()` (`mvhd`/`cmov` first, tracks present), `first_chunk_offset()` + `chunks_point_into_mdat()` (stco/co64 cross-check), `find_leading_start()` (ftyp/wide/pnot/PICT ending exactly at the hit), `view_around()` (bytes before the hit, through `read_at` when the hit is at the start of a block/native window).
+- **Added**: [quicktime_plugin.py](app/plugins/carvers/quicktime_plugin.py) — signatures `00000008 wide`, `00000014 pnot`, `mdat`, `moov`. Accepted only when the walk holds `moov` + `mdat` and a valid index; integrity 100 (index points into mdat), 90 (compressed index), 60 (index elsewhere: repair), 70 (truncated). `ftyp` with a brand the MP4 plugin does not list is found this way too (extension from the brand). Whole file claimed.
+- **Modified**: [mp4_plugin.py](app/plugins/carvers/mp4_plugin.py) — `measure()` walks through the source: exact size, claims the file (inner atoms/thumbnails no longer reported), integrity 70 for truncated or index-less files, 60 when the index disagrees. `brand_extension()` factored out.
+- **Plugin API**: `Measurement` gains `lead` (bytes between file start and the hit — replaces the hard-coded `ftyp` −4 for measured files) and `ext`; `REJECT` lets `measure()` drop a candidate.
+- **Tests**: [tests/test_quicktime_carving.py](tests/test_quicktime_carving.py) — 19 tests (mdat-first, fast-start, wide, pnot+PICT, unlisted ftyp brand, bad index, truncated, text with atom names, moov without tracks, back-to-back movies in both orders, byte-exact extraction, hit at window start via `read_at`, MP4 claims/truncation/brands). `test_mp4_discovered_with_exact_size` now checks `size_bytes` (KiB rounded up).
+- **Verified** with real MJPEG+PCM QuickTime files made by ffmpeg, `ftyp` stripped and `stco` rebased (`wide mdat moov` and camera-style `mdat moov`), plus an `ftypqt` file, between noise in an image: ScanWorker Python and native both return the 3 MOVs at the right offsets, exact sizes, integrity 100; extracted files are byte-identical and ffprobe reads 6.0 s each.
+- **Test result**: 476 passed.
+
 ### Update policy
 
 Append a new section to this changelog **every time a major implementation is finished**. Keep each entry to: what was added, files touched, key architectural decisions validated.

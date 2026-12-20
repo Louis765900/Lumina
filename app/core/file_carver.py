@@ -622,6 +622,7 @@ class FileCarver:
 
         exact_size: int | None = None
         claim = False
+        lead: int | None = None
 
         if plugin is not None:
             ext = plugin.refine_extension(data, idx)
@@ -640,11 +641,16 @@ class FileCarver:
                 measured = plugin.measure(data, idx, footer, read_at, candidate_offset)
             except Exception as exc:
                 _log.debug("measure() failed for %s @ %d: %s", ext, candidate_offset, exc)
+            if measured is not None and measured.size_bytes < 0:
+                return None, "reject"
             if measured is not None and measured.size_bytes > 0:
                 exact_size = int(measured.size_bytes)
                 size_kb = max(1, -(-exact_size // 1024))
                 integrity = int(measured.integrity)
                 claim = bool(measured.claims)
+                lead = int(measured.lead)
+                if measured.ext:
+                    ext = measured.ext
             else:
                 size_kb, integrity = plugin.estimate_size(data, idx, footer)
         else:
@@ -681,8 +687,9 @@ class FileCarver:
 
             size_kb, integrity = self._estimate_size(data, idx, footer, ext)
 
-        ftyp_offset = 4 if header[:4] == b"ftyp" and idx >= 4 else 0
-        abs_offset = candidate_offset - ftyp_offset
+        if lead is None:
+            lead = 4 if header[:4] == b"ftyp" and idx >= 4 else 0
+        abs_offset = candidate_offset - lead
 
         if dedup_check is not None:
             try:

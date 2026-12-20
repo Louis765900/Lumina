@@ -91,7 +91,8 @@ class BaseCarverPlugin(ABC):
 
         `read_at(abs_offset, length)` reads beyond the in-memory block (it may
         be None, or return short data at end of device / on bad sectors).
-        Return None to fall back to :meth:`estimate_size`.
+        Return None to fall back to :meth:`estimate_size`, or :data:`REJECT`
+        to drop the candidate.
         """
         return None
 
@@ -107,3 +108,13 @@ class Measurement(NamedTuple):
     size_bytes: int
     integrity: int
     claims: bool = False
+    # Bytes between the start of the file and the signature that was hit
+    # (e.g. the 4-byte size field before "ftyp"/"moov").
+    lead: int = 0
+    # Extension found by the structural check, overriding refine_extension().
+    ext: str | None = None
+
+
+# Returned by measure() when the structure proves the hit is not a file of
+# this format: the candidate is dropped instead of being sized by a guess.
+REJECT = Measurement(size_bytes=-1, integrity=0)
