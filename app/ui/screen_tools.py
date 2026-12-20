@@ -421,6 +421,7 @@ class _ToolCard(QFrame):
         action=None,
         detail: str = "",
         parent=None,
+        button_text: str = "Ouvrir",
     ):
         super().__init__(parent)
         self.setObjectName("ToolCard")
@@ -476,7 +477,7 @@ class _ToolCard(QFrame):
         )
         lay.addWidget(info_btn)
 
-        btn = QPushButton("Analyser")
+        btn = QPushButton(button_text)
         btn.setFixedSize(104, 32)
         btn.setCursor(Qt.CursorShape.ArrowCursor)
         if available:
@@ -562,7 +563,13 @@ class ToolsScreen(QWidget):
             if not effective_available:
                 continue
             action = getattr(self, f"_{action_id}", None) if action_id else None
-            lay.addWidget(_ToolCard(title_t, desc, badge, effective_available, action, detail))
+            button_text = "Analyser" if action_id == "launch_smart" else "Ouvrir"
+            lay.addWidget(
+                _ToolCard(
+                    title_t, desc, badge, effective_available, action, detail,
+                    button_text=button_text,
+                )
+            )
 
         lay.addStretch()
         scroll.setWidget(cw)

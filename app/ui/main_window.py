@@ -397,6 +397,7 @@ class _ScanModeDialog(QDialog):
         # Title bar
         self._drag_pos = None
         title_bar = QWidget()
+        self._tb = title_bar  # set before installEventFilter: events arrive at once
         title_bar.setFixedHeight(20)
         title_bar.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         title_bar.installEventFilter(self)
@@ -416,8 +417,6 @@ class _ScanModeDialog(QDialog):
         close_btn = _Win98CtrlBtn("x")
         close_btn.clicked.connect(self.reject)
         tb_row.addWidget(close_btn)
-
-        self._tb = title_bar
         root.addWidget(title_bar)
 
         # Content area
@@ -579,6 +578,8 @@ class _ScanModeDialog(QDialog):
 # ═══════════════════════════════════════════════════════════════════════════════
 
 class MainWindow(QMainWindow):
+
+    _fade_gen = 0  # bumped by each screen transition
 
     def __init__(self):
         super().__init__()
@@ -785,14 +786,15 @@ class MainWindow(QMainWindow):
     # ── Transition de fondu ───────────────────────────────────────────────────
 
     def _fade_to(self, idx: int):
-        if self._stack.currentIndex() == idx:
+        if self._stack.currentIndex() == idx and self._stack.graphicsEffect() is None:
             return
 
-        old = self._stack.graphicsEffect()
-        if old:
-            self._stack.setGraphicsEffect(None)
-            old.deleteLater()
-
+        # A new transition can start while the previous one still runs (a scan
+        # that ends quickly). Installing the new effect deletes the old one
+        # (Qt owns it: never deleteLater() it), its animations stop with it,
+        # and the generation check keeps their callbacks from firing late.
+        self._fade_gen += 1
+        gen = self._fade_gen
         effect = QGraphicsOpacityEffect(self._stack)
         self._stack.setGraphicsEffect(effect)
 
@@ -802,14 +804,20 @@ class MainWindow(QMainWindow):
         fade_out.setEndValue(0.0)
         fade_out.setEasingCurve(QEasingCurve.Type.InCubic)
 
+        def _done():
+            if gen == self._fade_gen:
+                self._stack.setGraphicsEffect(None)
+
         def _switch():
+            if gen != self._fade_gen:
+                return
             self._stack.setCurrentIndex(idx)
             fade_in = QPropertyAnimation(effect, b"opacity", self)
             fade_in.setDuration(180)
             fade_in.setStartValue(0.0)
             fade_in.setEndValue(1.0)
             fade_in.setEasingCurve(QEasingCurve.Type.OutCubic)
-            fade_in.finished.connect(lambda: self._stack.setGraphicsEffect(None))
+            fade_in.finished.connect(_done)
             fade_in.start(QPropertyAnimation.DeletionPolicy.DeleteWhenStopped)
 
         fade_out.finished.connect(_switch)

@@ -712,8 +712,11 @@ class ScanScreen(QWidget):
 
     @staticmethod
     def _status_for_integrity(integrity: int) -> tuple[str, str, str]:
+        # Same scale as the results screen (_integrity_label).
         if integrity >= 90:
-            return "OK", _OK, _OK_BG
+            return "Excellent", _OK, _OK_BG
+        if integrity >= 75:
+            return "Bon", _OK, _OK_BG
         if integrity >= 60:
             return "Partiel", _ACCENT, _SOFT_BLUE
         return "Fragile", _WARN, _SOFT_WARN

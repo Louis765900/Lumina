@@ -16,11 +16,12 @@ import threading
 import unicodedata
 import xml.etree.ElementTree as ET
 
-from PyQt6.QtCore import QRectF, Qt, QThread, QTimer, pyqtSignal
+from PyQt6.QtCore import QEvent, QRectF, Qt, QThread, QTimer, QUrl, pyqtSignal
 from PyQt6.QtGui import (
     QAction,
     QColor,
     QCursor,
+    QDesktopServices,
     QFont,
     QImage,
     QPainter,
@@ -411,22 +412,28 @@ class _ThumbnailLoader(QThread):
         for idx, info in self._files:
             if self._stop:
                 break
-            device  = info.get("device", "")
-            offset  = info.get("offset", 0)
-            size_kb = info.get("size_kb", 0)
+            device = info.get("device", "")
             if not device:
                 continue
             try:
                 dev = device.strip()
                 if len(dev) == 2 and dev[1] == ":" and not dev.startswith("\\\\.\\"):
                     dev = f"\\\\.\\{dev[0].upper()}:"
-                max_bytes = min(size_kb * 1024, 2 * 1024 * 1024)   # plafond 2 Mo
+                ranges, expected = plan_reads(info)
+                max_bytes = min(expected, 2 * 1024 * 1024)   # plafond 2 Mo
                 if max_bytes < 64:
                     continue
                 fd = os.open(dev, os.O_RDONLY | getattr(os, "O_BINARY", 0))
                 try:
-                    os.lseek(fd, offset, os.SEEK_SET)
-                    data = os.read(fd, max_bytes)
+                    # Follow the data runs: a fragmented photo is not contiguous.
+                    parts: list[bytes] = []
+                    got = 0
+                    for chunk in iter_file_bytes(fd, ranges):
+                        parts.append(chunk)
+                        got += len(chunk)
+                        if got >= max_bytes:
+                            break
+                    data = b"".join(parts)[:max_bytes]
                 finally:
                     os.close(fd)
                 img = QImage()
@@ -439,6 +446,11 @@ class _ThumbnailLoader(QThread):
 # ═══════════════════════════════════════════════════════════════════════════════
 #  Worker d'extraction (QThread)
 # ═══════════════════════════════════════════════════════════════════════════════
+
+def _open_in_system(path: str) -> None:
+    """Open a file or folder with the system's default application."""
+    QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+
 
 def _from_filesystem(info: dict) -> bool:
     """Whether the record comes from a filesystem (original name) and not carving."""
@@ -984,6 +996,8 @@ class ResultsScreen(QWidget):
         self._grid.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
 
         scroll.setWidget(self._grid_widget)
+        # The viewport also shrinks when the detail panel opens.
+        scroll.viewport().installEventFilter(self)
 
         # ── Panneau de detail lateral ─────────────────────────────────────────
         self._detail_panel = _FileDetailPanel()
@@ -1293,7 +1307,28 @@ class ResultsScreen(QWidget):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         if self._all_files and self._grid_column_count() != self._last_grid_cols:
-            QTimer.singleShot(0, self._rebuild_grid)
+            QTimer.singleShot(0, self._reflow_grid)
+
+    def eventFilter(self, obj, event):
+        if (
+            event.type() == QEvent.Type.Resize
+            and obj is self._grid_scroll.viewport()
+            and self._thumbs
+            and self._grid_column_count() != self._last_grid_cols
+        ):
+            QTimer.singleShot(0, self._reflow_grid)
+        return super().eventFilter(obj, event)
+
+    def _reflow_grid(self) -> None:
+        """Re-place the thumbnails for the new width; keeps selection and pictures."""
+        cols = self._grid_column_count()
+        if cols == self._last_grid_cols or not self._thumbs:
+            return
+        self._last_grid_cols = cols
+        for thumb in self._thumbs:
+            self._grid.removeWidget(thumb)
+        for i, thumb in enumerate(self._thumbs):
+            self._grid.addWidget(thumb, i // cols, i % cols)
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -1365,7 +1400,7 @@ class ResultsScreen(QWidget):
             msg.addButton("Fermer", QMessageBox.ButtonRole.RejectRole)
             msg.exec()
             if msg.clickedButton() == open_btn:
-                os.startfile(path)
+                _open_in_system(path)
             return
 
         # ── Comptages par catégorie ──────────────────────────────────────────
@@ -1466,7 +1501,7 @@ class ResultsScreen(QWidget):
         msg.addButton("Fermer", QMessageBox.ButtonRole.RejectRole)
         msg.exec()
         if msg.clickedButton() == open_btn:
-            os.startfile(path)
+            _open_in_system(path)
 
     # ── Export DFXML (Digital Forensics XML) ──────────────────────────────────
 
@@ -1509,7 +1544,7 @@ class ResultsScreen(QWidget):
             msg.addButton("Fermer", QMessageBox.ButtonRole.RejectRole)
             msg.exec()
             if msg.clickedButton() == open_btn:
-                os.startfile(os.path.dirname(path))
+                _open_in_system(os.path.dirname(path))
             return
 
         # ── Namespaces ──────────────────────────────────────────────────────
@@ -1622,7 +1657,7 @@ class ResultsScreen(QWidget):
         msg.addButton("Fermer", QMessageBox.ButtonRole.RejectRole)
         msg.exec()
         if msg.clickedButton() == open_btn:
-            os.startfile(os.path.dirname(path))
+            _open_in_system(os.path.dirname(path))
 
     # ── Panneau de détail ─────────────────────────────────────────────────────
 
@@ -1772,7 +1807,7 @@ class ResultsScreen(QWidget):
             msg.addButton("Fermer", QMessageBox.ButtonRole.RejectRole)
             msg.exec()
             if msg.clickedButton() == open_btn:
-                os.startfile(dest)
+                _open_in_system(dest)
 
         self._ext_worker.progress.connect(_on_prog)
         self._ext_worker.file_progress.connect(_on_file_prog)

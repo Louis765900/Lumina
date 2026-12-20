@@ -503,3 +503,54 @@ def test_scan_screen_live_table_release_guard(qapp):
     sidebar = Sidebar()
     labels = [lbl.text() for lbl in sidebar.findChildren(QLabel)]
     assert DISPLAY_VERSION in labels
+
+
+def test_overlapping_screen_transitions_do_not_crash(qapp, monkeypatch):
+    """A transition started while another runs used to deleteLater() an effect
+    Qt had already deleted, which aborts PyQt6."""
+    from PyQt6.QtTest import QTest
+
+    from app.core.disk_detector import DiskDetector
+    from app.ui.main_window import MainWindow
+
+    monkeypatch.setattr(DiskDetector, "list_disks", staticmethod(lambda *a, **k: []))
+    win = MainWindow()
+    win.show()
+    win._fade_to(1)
+    QTest.qWait(50)  # mid fade-out
+    win._fade_to(2)
+    QTest.qWait(30)
+    win._fade_to(6)
+    QTest.qWait(600)
+    assert win._stack.currentIndex() == 6
+    assert win._stack.graphicsEffect() is None
+    win.close()
+
+
+def test_results_grid_reflows_when_detail_panel_opens(qapp, tmp_path, monkeypatch):
+    """Opening the detail panel narrows the grid: columns are recomputed and
+    the selection survives (it used to be lost on every column change)."""
+    from PyQt6.QtTest import QTest
+
+    import app.ui.screen_results as screen_results
+
+    monkeypatch.setattr(screen_results, "_HISTORY_PATH", str(tmp_path / "history.json"))
+    screen = screen_results.ResultsScreen()
+    screen.resize(1100, 700)
+    screen.show()
+    files = [
+        {"name": f"f{i}.pdf", "type": "PDF", "offset": i * 4096, "size_kb": 4,
+         "device": str(tmp_path / "none.img"), "integrity": 90}
+        for i in range(12)
+    ]
+    screen.load_results(files)
+    QTest.qWait(100)
+    wide = screen._last_grid_cols
+    screen._thumbs[1].set_selected(True)
+    screen._on_detail_requested(screen._thumbs[1].info)
+    QTest.qWait(100)
+    assert screen._last_grid_cols < wide
+    assert screen._grid_scroll.horizontalScrollBar().maximum() == 0
+    assert [t.is_selected() for t in screen._thumbs].count(True) == 1
+    assert screen._thumbs[1].is_selected()
+    screen.close()
