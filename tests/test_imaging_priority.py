@@ -266,7 +266,7 @@ class TestReadAligned:
     def test_file_descriptor_still_works(self, tmp_path):
         p = tmp_path / "f.bin"
         p.write_bytes(bytes(range(256)) * 8)
-        fd = os.open(p, os.O_RDONLY)
+        fd = os.open(p, os.O_RDONLY | getattr(os, "O_BINARY", 0))
         try:
             assert read_aligned(fd, 700, 10) == p.read_bytes()[700:710]
         finally:
