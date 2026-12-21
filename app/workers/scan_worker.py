@@ -44,6 +44,25 @@ def _is_local_image_source(device: str) -> bool:
         return False
 
 
+def dedupe_files(files: list[dict]) -> list[dict]:
+    """Drop files listed twice (same place on the disk, same type, same
+    original path), keeping the first one seen."""
+    seen: set[tuple] = set()
+    out: list[dict] = []
+    for f in files:
+        key = (
+            f.get("device", ""),
+            f.get("offset"),
+            str(f.get("type", "")).upper(),
+            f.get("mft_path") or "",
+        )
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(f)
+    return out
+
+
 class ScanWorker(QThread):
     """
     Signaux :
@@ -90,6 +109,9 @@ class ScanWorker(QThread):
         self._pause_event = threading.Event()
         self._pause_event.set()
         self._found_files: list[dict] = list(preloaded_files) if preloaded_files else []
+        # A "resumed" scan starts again from the beginning: the files of the
+        # interrupted run are found a second time and must not be listed twice.
+        self._has_preloaded = bool(preloaded_files)
         self._lock = threading.Lock()
         self._integrity_score_enabled = False
         self._storage_index_enabled = False
@@ -170,7 +192,10 @@ class ScanWorker(QThread):
             self.error.emit(str(exc))
         finally:
             with self._lock:
-                snapshot = self._prepare_file_batch(list(self._found_files))
+                files = list(self._found_files)
+                if self._has_preloaded:
+                    files = dedupe_files(files)
+                snapshot = self._prepare_file_batch(files)
                 self._found_files = list(snapshot)
             if snapshot:
                 self._save_checkpoint()

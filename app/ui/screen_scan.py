@@ -435,9 +435,10 @@ class ScanScreen(QWidget):
         dlg = QMessageBox(self)
         dlg.setWindowTitle("Scan interrompu détecté")
         dlg.setText(
-            f"Un scan précédent sur {disk.get('device', '?')} a été interrompu.\n"
+            f"Une analyse précédente de {disk.get('device', '?')} a été interrompue.\n"
             f"{file_count} fichier(s) avaient déjà été trouvés.\n\n"
-            "Reprendre à partir de ces résultats partiels ?"
+            "Les garder ? L'analyse repart du début ; les fichiers retrouvés "
+            "une deuxième fois ne seront pas comptés en double."
         )
         dlg.setStandardButtons(
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
@@ -446,10 +447,9 @@ class ScanScreen(QWidget):
         if dlg.exec() != QMessageBox.StandardButton.Yes:
             return []
 
-        self._found_count = file_count
         plural = "s" if file_count > 1 else ""
         self._counter_lbl.setText(
-            f"{file_count} fichier{plural} préchargé{plural} (reprise)"
+            f"{file_count} fichier{plural} gardé{plural} de l'analyse précédente"
         )
         _log.info(
             "Checkpoint resume: %d files pre-loaded from %s",

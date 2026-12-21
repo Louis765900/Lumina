@@ -43,6 +43,9 @@ numéros de version suivent [Semantic Versioning](https://semver.org/lang/fr/).
 
 ### Corrigé
 
+- « Scan interrompu détecté » : répondre « Oui » ne double plus les
+  fichiers. L'analyse repart du début ; les fichiers de l'analyse
+  interrompue qu'elle retrouve ne sont plus listés deux fois.
 - Accueil : les noms des analyses récentes ne disparaissent plus après le
   passage de la souris. La liste des cartes SD et USB ne clignote plus toutes
   les 5 secondes.
