@@ -23,6 +23,10 @@ numéros de version suivent [Semantic Versioning](https://semver.org/lang/fr/).
 
 ### Corrigé
 
+- La fenêtre ne se fige plus (« Lumina ne répond pas ») à la fin d'une
+  analyse qui trouve des milliers de fichiers : la liste en direct est mise à
+  jour quelques fois par seconde au lieu de l'être pour chaque paquet.
+
 - Lumina ne gèle plus au démarrage quand un vieux disque ne répond pas :
   l'écran « Partitions » interrogeait chaque lecteur dans la fenêtre
   principale. Les journaux (`logs/` à côté de `Lumina.exe`) étaient écrits

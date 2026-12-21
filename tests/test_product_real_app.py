@@ -492,6 +492,7 @@ def test_scan_screen_live_table_release_guard(qapp):
     ]
 
     screen._on_batch(batch)
+    screen._flush_found()  # rows are drawn by a timer, a few times a second
 
     assert screen._found_count == len(batch)
     assert screen._log_table.rowCount() == ScanScreen._MAX_LOG_ROWS
@@ -558,3 +559,24 @@ def test_results_grid_reflows_when_detail_panel_opens(qapp, tmp_path, monkeypatc
     assert [t.is_selected() for t in screen._thumbs].count(True) == 1
     assert screen._thumbs[1].is_selected()
     screen.close()
+
+
+def test_scan_screen_absorbs_a_flood_of_batches_quickly():
+    """A finished native scan sends thousands of batches at once."""
+    import time
+
+    from app.ui.screen_scan import ScanScreen
+
+    screen = ScanScreen()
+    t0 = time.monotonic()
+    for k in range(2000):
+        screen._on_batch(
+            [{"name": f"f{k}_{i}.jpg", "type": "JPG", "size_kb": 10, "integrity": 90}
+             for i in range(50)]
+        )
+    screen._flush_found()
+    assert time.monotonic() - t0 < 10
+    assert screen._found_count == 100_000
+    assert screen._log_table.rowCount() == ScanScreen._MAX_LOG_ROWS
+    assert screen._log_table.item(ScanScreen._MAX_LOG_ROWS - 1, 1).text() == "f1999_49.jpg"
+    assert "100000" in screen._counter_lbl.text()

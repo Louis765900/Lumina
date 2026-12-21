@@ -167,6 +167,15 @@ class ScanScreen(QWidget):
         self._elapsed_timer.setInterval(1000)
         self._elapsed_timer.timeout.connect(self._update_elapsed)
 
+        # Found files are shown a few times a second, not batch by batch: at
+        # the end of a scan thousands of batches arrive at once, and building
+        # table rows for each of them froze the window for minutes.
+        self._pending_rows: deque = deque(maxlen=self._MAX_LOG_ROWS)
+        self._flush_timer = QTimer(self)
+        self._flush_timer.setSingleShot(True)
+        self._flush_timer.setInterval(200)
+        self._flush_timer.timeout.connect(self._flush_found)
+
         outer = QVBoxLayout(self)
         outer.setContentsMargins(18, 18, 18, 18)
         outer.setSpacing(14)
@@ -467,6 +476,8 @@ class ScanScreen(QWidget):
         self._start_time  = time.monotonic()
         self._had_error   = False
         self._speed_buf.clear()
+        self._flush_timer.stop()
+        self._pending_rows.clear()
         self._log_table.setRowCount(0)
         self._update_table_empty_state()
         self._deep_scan_btn.hide()
@@ -592,11 +603,6 @@ class ScanScreen(QWidget):
 
     def _on_batch(self, batch: list):
         self._found_count += len(batch)
-        plural = "s" if self._found_count > 1 else ""
-        self._counter_lbl.setText(
-            f"{self._found_count} fichier{plural} détecté{plural}"
-        )
-
         for info in batch:
             ftype = info.get("type", "").upper()
             cat = "Autres"
@@ -605,27 +611,45 @@ class ScanScreen(QWidget):
                     cat = c
                     break
             self._cat_counts[cat] = self._cat_counts.get(cat, 0) + 1
+        self._pending_rows.extend(batch)
+        if not self._flush_timer.isActive():
+            self._flush_timer.start()
 
+    def _flush_found(self) -> None:
+        """Show the counters and the newest found files (see __init__)."""
+        self._flush_timer.stop()
+        plural = "s" if self._found_count > 1 else ""
+        self._counter_lbl.setText(
+            f"{self._found_count} fichier{plural} détecté{plural}"
+        )
         for cat, lbl in self._cat_lbls.items():
             n = self._cat_counts.get(cat, 0)
             if n > 0:
                 lbl.setText(f"{cat}: {n}")
                 lbl.setStyleSheet(self._category_style(active=True))
 
-        for info in batch:
-            ext        = info.get("type", "???").upper()
-            name       = info.get("name", "inconnu")
-            size_kb    = info.get("size_kb", 0)
-            integrity  = info.get("integrity", 60)
-            size_str   = (
-                f"{size_kb / 1024:.1f} Mo" if size_kb >= 1024
-                else f"{size_kb} Ko" if size_kb else "-"
-            )
-            icon = _ICONS.get(ext, "FIL")
-            self._append_log_row(icon, name, ext, size_str, integrity)
-
-        while self._log_table.rowCount() > self._MAX_LOG_ROWS:
-            self._log_table.removeRow(0)
+        rows = list(self._pending_rows)
+        self._pending_rows.clear()
+        if not rows:
+            return
+        self._log_table.setUpdatesEnabled(False)
+        try:
+            for info in rows:
+                ext        = info.get("type", "???").upper()
+                name       = info.get("name", "inconnu")
+                size_kb    = info.get("size_kb", 0)
+                integrity  = info.get("integrity", 60)
+                size_str   = (
+                    f"{size_kb / 1024:.1f} Mo" if size_kb >= 1024
+                    else f"{size_kb} Ko" if size_kb else "-"
+                )
+                icon = _ICONS.get(ext, "FIL")
+                self._append_log_row(icon, name, ext, size_str, integrity)
+            excess = self._log_table.rowCount() - self._MAX_LOG_ROWS
+            if excess > 0:
+                self._log_table.model().removeRows(0, excess)
+        finally:
+            self._log_table.setUpdatesEnabled(True)
 
         self._update_table_empty_state()
         self._log_table.scrollToBottom()
@@ -722,6 +746,7 @@ class ScanScreen(QWidget):
         return "Fragile", _WARN, _SOFT_WARN
 
     def _on_finished(self, files: list):
+        self._flush_found()
         self._elapsed_timer.stop()
         self._prog_bar.set_value(100)
         self._pct_lbl.setText("100%")
