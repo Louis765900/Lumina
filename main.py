@@ -1,5 +1,5 @@
 """
-Lumina - Data Recovery v2.0.0-rc2
+Lumina - Data Recovery v2.0.0
 Point d'entrée : vérification des droits admin + bootstrap Qt.
 """
 

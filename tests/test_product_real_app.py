@@ -470,7 +470,7 @@ def test_scan_screen_live_table_release_guard(qapp):
     from app.ui.screen_scan import ScanScreen
 
     screen = ScanScreen()
-    assert VERSION == "2.0.0-rc2"
+    assert VERSION == "2.0.0"
     assert screen._MAX_LOG_ROWS == 800
     assert [
         screen._log_table.horizontalHeaderItem(i).text()

@@ -4,14 +4,14 @@
 
 <p align="center">
   <a href="https://github.com/Louis765900/Lumina/actions/workflows/build.yml"><img src="https://github.com/Louis765900/Lumina/actions/workflows/build.yml/badge.svg" alt="Windows V2 Build & Test"></a>
-  <a href="https://github.com/Louis765900/Lumina/releases"><img src="https://img.shields.io/github/v/release/Louis765900/Lumina?include_prereleases&label=version&color=1C6EAE" alt="Version"></a>
+  <a href="https://github.com/Louis765900/Lumina/releases"><img src="https://img.shields.io/github/v/release/Louis765900/Lumina?label=version&color=1C6EAE" alt="Version"></a>
   <a href="https://github.com/Louis765900/Lumina/releases"><img src="https://img.shields.io/github/downloads/Louis765900/Lumina/total?color=1C6EAE&label=t%C3%A9l%C3%A9chargements" alt="Téléchargements"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/Louis765900/Lumina?color=F5A524" alt="Licence"></a>
   <br>
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?logo=windows&logoColor=white" alt="Windows 10 | 11">
   <img src="https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white" alt="Python 3.11+">
   <img src="https://img.shields.io/badge/moteur-Rust-B7410E?logo=rust&logoColor=white" alt="Moteur Rust">
-  <img src="https://img.shields.io/badge/tests-530%2B-34C759" alt="Plus de 530 tests">
+  <img src="https://img.shields.io/badge/tests-580%2B-34C759" alt="Plus de 580 tests">
   <a href="https://github.com/Louis765900/Lumina/commits/main"><img src="https://img.shields.io/github/last-commit/Louis765900/Lumina?color=64748B&label=dernier%20commit" alt="Dernier commit"></a>
 </p>
 
@@ -121,7 +121,7 @@ dossier d'origine quand le système de fichiers les connaît encore.
 ### Le plus simple : l'exécutable
 
 1. Téléchargez **`Lumina.exe`** depuis la [page des versions](https://github.com/Louis765900/Lumina/releases), dans la version la plus récente.
-   La 2.0.0-rc2 est une version de test : elle n'a pas encore été essayée sur assez de vrais disques pour être appelée finale.
+   La 2.0.0 est la version stable : elle a été éprouvée sur un vrai sauvetage, un disque Maxtor de 2001 dont 13 865 photos et vidéos ont été récupérées.
 2. Lancez-le. Windows demande l'autorisation administrateur : c'est nécessaire pour lire un disque directement.
 3. L'exécutable n'est pas encore signé. Si Windows SmartScreen l'arrête, cliquez sur **Informations complémentaires**, puis **Exécuter quand même**.
    Vous pouvez vérifier le fichier avec l'empreinte SHA-256 publiée à côté.

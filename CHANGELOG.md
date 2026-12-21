@@ -6,6 +6,15 @@ numéros de version suivent [Semantic Versioning](https://semver.org/lang/fr/).
 
 ## [Non publié]
 
+## [2.0.0] — 2026-12-21
+
+Première version stable de Lumina 2. Elle a été éprouvée sur un vrai
+sauvetage : un disque Maxtor IDE de 2001, branché par un adaptateur USB, copié
+en image puis analysé ; 13 865 photos et vidéos ont été récupérées. Par rapport
+à la 2.0.0-rc2 : une interface entièrement nouvelle, la protection du disque
+pendant la copie, la copie des photos et vidéos en premier, et de nombreuses
+corrections trouvées pendant ce sauvetage.
+
 ### Changé
 
 - Nouvelle interface, refaite de A à Z : thème clair et sobre, coins
@@ -158,5 +167,6 @@ disque IDE de 2001 branché par un adaptateur USB.
 - Première version : scan rapide NTFS, scan complet par signatures, assistant de
   premier lancement, garde-fous de récupération.
 
+[2.0.0]: https://github.com/Louis765900/Lumina/compare/v2.0.0-rc2...v2.0.0
 [2.0.0-rc2]: https://github.com/Louis765900/Lumina/compare/v1.1.0...v2.0.0-rc2
 [1.1.0]: https://github.com/Louis765900/Lumina/releases/tag/v1.1.0
