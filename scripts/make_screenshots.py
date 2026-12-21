@@ -215,24 +215,41 @@ def _font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont:
     return ImageFont.load_default()
 
 
-TITLE_FONT = _font(13, bold=True)
+TITLE_FONT = _font(12)
+
+
+BAR = 32  # height of the drawn title bar
+_LOGO = Image.open(ROOT / "app" / "ui" / "assets" / "lumina.png").convert("RGBA").resize(
+    (16, 16), Image.LANCZOS
+)
+
+
+def with_title_bar(img: Image.Image, title: str) -> Image.Image:
+    """Put a Windows 11 title bar (logo, title, minimise/maximise/close) on top."""
+    out = Image.new("RGB", (img.width, img.height + BAR), (243, 243, 243))
+    d = ImageDraw.Draw(out)
+    out.paste(_LOGO, (12, 8), _LOGO)
+    d.text((38, 8), title, fill=(28, 28, 28), font=TITLE_FONT)
+    ink = (40, 40, 40)
+    cx = img.width - 23  # close
+    d.line([(cx - 5, 11), (cx + 5, 21)], fill=ink, width=1)
+    d.line([(cx - 5, 21), (cx + 5, 11)], fill=ink, width=1)
+    mx = cx - 46  # maximise
+    d.rectangle([mx - 5, 11, mx + 5, 21], outline=ink, width=1)
+    nx = mx - 46  # minimise
+    d.line([(nx - 5, 16), (nx + 5, 16)], fill=ink, width=1)
+    out.paste(img, (0, BAR))
+    d.line([(0, BAR - 1), (out.width, BAR - 1)], fill=(229, 229, 229))
+    d.rectangle([0, 0, out.width - 1, out.height - 1], outline=(190, 190, 190))
+    return out
 
 
 def framed(win: QWidget) -> Image.Image:
-    """A window grab, with a Windows 11-like title bar if the window has none."""
+    """A window grab with its title bar."""
     img = to_pil(win.grab().toImage())
     if win.windowFlags() & Qt.WindowType.FramelessWindowHint:
         return img
-    bar = 32
-    out = Image.new("RGB", (img.width, img.height + bar), (243, 243, 243))
-    d = ImageDraw.Draw(out)
-    d.text((12, 8), win.windowTitle(), fill=(30, 30, 30), font=TITLE_FONT)
-    x = img.width - 24
-    d.line([(x - 5, 11), (x + 5, 21)], fill=(60, 60, 60), width=1)
-    d.line([(x - 5, 21), (x + 5, 11)], fill=(60, 60, 60), width=1)
-    out.paste(img, (0, bar))
-    d.rectangle([0, 0, out.width - 1, out.height - 1], outline=(170, 170, 170))
-    return out
+    return with_title_bar(img, win.windowTitle())
 
 
 def _arrow() -> Image.Image:
@@ -275,7 +292,7 @@ class Recorder:
             ).convert("RGB")
             frame.paste(pane, (x, y))
             win.setProperty("_shot_origin", QPoint(x, y))
-            win.setProperty("_shot_bar", 0 if pane.height == win.height() else 32)
+            win.setProperty("_shot_bar", 0 if pane.height == win.height() else BAR)
         if cursor:
             frame = frame.convert("RGBA")
             if self.ripple and time.monotonic() - self.ripple[1] < 0.35:
@@ -292,7 +309,7 @@ class Recorder:
                 frame = Image.alpha_composite(frame, over)
             frame.alpha_composite(ARROW, (self.cursor.x(), self.cursor.y()))
             frame = frame.convert("RGB")
-        return frame
+        return with_title_bar(frame, self.main.windowTitle())
 
     def capture(self) -> None:
         if not self.recording:
@@ -550,10 +567,13 @@ def main() -> int:
     QFont.insertSubstitution("Segoe UI", "Inter")
     from app.ui.icons import app_icon
     from app.ui.main_window import MainWindow
+    from app.ui.theme import apply_theme
+
+    apply_theme(app)
 
     app.setWindowIcon(app_icon())
     win = MainWindow()
-    win.resize(W, H)
+    win.resize(W, H - BAR)
     win.show()
     rec = Recorder(win)
     director = Director(rec, script(rec, win))

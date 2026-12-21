@@ -1,6 +1,6 @@
 """
-Lumina — Ecran 6 : Outils avances (style Windows 98)
-Rapport S.M.A.R.T. fonctionnel ; autres outils prevus dans une future version.
+Lumina — écran 6 : outils avancés.
+Image disque, rapport S.M.A.R.T., réparation de fichiers, nettoyage des journaux.
 """
 
 import logging
@@ -24,33 +24,15 @@ from PyQt6.QtWidgets import (
 from app.core.platform import app_dir
 from app.core.recovery import ensure_lumina_log
 from app.modules import is_module_enabled
-from app.ui.palette import (
-    ACCENT as _ACCENT,
-)
-from app.ui.palette import (
-    CARD as _CARD,
-)
-from app.ui.palette import (
-    ERR as _ERR,
-)
-from app.ui.palette import (
-    OK as _OK,
-)
-from app.ui.palette import (
-    SUB as _SUB,
-)
-from app.ui.palette import (
-    TEXT as _TEXT,
-)
-from app.ui.palette import (
-    WARN as _WARN,
-)
+from app.ui.palette import ERR, LINE, MUTED, OK, SUB, SURFACE2, TEXT, WARN
+from app.ui.widgets import PAGE_MARGIN, Card, PageHeader, badge, icon_tile
 
-_PANEL = "#F8FAFC"
-_SURFACE = "#FFFFFF"
-_LINE = "#D0D5DD"
-_SOFT_BLUE = "#EAF2FB"
-_FONT = "'Segoe UI', Arial"
+_TOOL_ICONS = {
+    "launch_imaging": "disk",
+    "launch_smart": "pulse",
+    "purge_logs": "report",
+    "launch_repair": "image",
+}
 
 # Outils — (title, desc, badge, available, detail, action_id|None)
 _TOOLS = [
@@ -178,38 +160,24 @@ _TOOLS = [
 class _InfoDialog(QDialog):
     def __init__(self, title: str, detail: str, parent=None):
         super().__init__(parent)
-        self.setWindowTitle(f"A propos — {title}")
-        self.setFixedWidth(420)
-        self.setStyleSheet(
-            "QDialog { background-color: #C0C0C0; }QLabel  { font-family: 'Work Sans', Arial; }"
-        )
+        self.setWindowTitle(title)
+        self.setFixedWidth(460)
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(12, 10, 12, 10)
-        root.setSpacing(10)
+        root.setContentsMargins(24, 20, 24, 18)
+        root.setSpacing(12)
 
         title_lbl = QLabel(title)
-        title_lbl.setStyleSheet(
-            "color: #000000; font-size: 13px; font-weight: 700;background: transparent;"
-        )
+        title_lbl.setStyleSheet(f"color: {TEXT}; font-size: 16px; font-weight: 600;")
         root.addWidget(title_lbl)
-
-        sep = QFrame()
-        sep.setFixedHeight(2)
-        sep.setStyleSheet(
-            "border-top: 1px solid #808080; border-bottom: 1px solid #FFFFFF;"
-            "border-left: none; border-right: none;"
-        )
-        root.addWidget(sep)
 
         detail_lbl = QLabel(detail)
         detail_lbl.setWordWrap(True)
-        detail_lbl.setStyleSheet("color: #000000; font-size: 11px; background: transparent;")
+        detail_lbl.setStyleSheet(f"color: {SUB}; font-size: 13px;")
         root.addWidget(detail_lbl)
 
         close_btn = QPushButton("Fermer")
-        close_btn.setFixedSize(80, 26)
-        close_btn.setCursor(Qt.CursorShape.ArrowCursor)
+        close_btn.setDefault(True)
         close_btn.clicked.connect(self.accept)
         root.addWidget(close_btn, alignment=Qt.AlignmentFlag.AlignRight)
 
@@ -240,61 +208,43 @@ class _SmartWorker(QThread):
 class _SmartDialog(QDialog):
     def __init__(self, disks: list[dict], parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Lumina — Rapport S.M.A.R.T.")
-        self.setFixedSize(600, 500)
-        self.setStyleSheet(
-            "QDialog { background-color: #C0C0C0; }QLabel  { font-family: 'Work Sans', Arial; }"
-        )
+        self.setWindowTitle("Rapport S.M.A.R.T.")
+        self.resize(640, 520)
         self._disks = disks
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(12, 10, 12, 10)
-        root.setSpacing(10)
+        root.setContentsMargins(24, 20, 24, 18)
+        root.setSpacing(14)
 
         hdr_row = QHBoxLayout()
-        title = QLabel("Rapport S.M.A.R.T.")
-        title.setStyleSheet(
-            "color: #000000; font-size: 14px; font-weight: 700; background: transparent;"
-        )
+        title = QLabel("Santé des disques")
+        title.setStyleSheet(f"color: {TEXT}; font-size: 17px; font-weight: 600;")
         hdr_row.addWidget(title)
         hdr_row.addStretch()
 
         if len(disks) > 1:
             self._combo = QComboBox()
-            self._combo.setFixedWidth(260)
-            self._combo.setFixedHeight(24)
+            self._combo.setMinimumWidth(260)
             for d in disks:
                 self._combo.addItem(d.get("Caption", "—"))
             self._combo.currentIndexChanged.connect(self._show_disk)
             hdr_row.addWidget(self._combo)
         else:
             self._combo = None
-
         root.addLayout(hdr_row)
-
-        sep = QFrame()
-        sep.setFixedHeight(2)
-        sep.setStyleSheet(
-            "border-top: 1px solid #808080; border-bottom: 1px solid #FFFFFF;"
-            "border-left: none; border-right: none;"
-        )
-        root.addWidget(sep)
 
         self._scroll = QScrollArea()
         self._scroll.setWidgetResizable(True)
         self._scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self._scroll.setStyleSheet("QScrollArea { background-color: #C0C0C0; border: none; }")
         self._content_widget = QWidget()
-        self._content_widget.setStyleSheet("background-color: #C0C0C0;")
         self._content_lay = QVBoxLayout(self._content_widget)
         self._content_lay.setContentsMargins(0, 0, 0, 0)
-        self._content_lay.setSpacing(6)
+        self._content_lay.setSpacing(10)
         self._scroll.setWidget(self._content_widget)
         root.addWidget(self._scroll, stretch=1)
 
         close_btn = QPushButton("Fermer")
-        close_btn.setFixedSize(80, 26)
-        close_btn.setCursor(Qt.CursorShape.ArrowCursor)
+        close_btn.setDefault(True)
         close_btn.clicked.connect(self.accept)
         root.addWidget(close_btn, alignment=Qt.AlignmentFlag.AlignRight)
 
@@ -304,6 +254,7 @@ class _SmartDialog(QDialog):
         while self._content_lay.count():
             item = self._content_lay.takeAt(0)
             if w := item.widget():
+                w.hide()
                 w.deleteLater()
             elif item.layout():
                 self._clear_layout(item.layout())
@@ -314,41 +265,27 @@ class _SmartDialog(QDialog):
 
         status = disk.get("Status", "Unknown") or "Unknown"
         ok = status.upper() == "OK"
-        s_col = _OK if ok else (_ERR if "FAIL" in status.upper() else _WARN)
+        failing = "FAIL" in status.upper()
+        s_col = OK if ok else (ERR if failing else WARN)
 
-        banner = QFrame()
-        banner.setFixedHeight(50)
-        banner.setStyleSheet(
-            "QFrame {"
-            "  background-color: #C0C0C0;"
-            "  border-top: 2px solid #FFFFFF; border-left: 2px solid #FFFFFF;"
-            "  border-bottom: 2px solid #808080; border-right: 2px solid #808080;"
-            "}"
-        )
+        banner = Card(name="SmartBanner")
         ban_lay = QHBoxLayout(banner)
-        ban_lay.setContentsMargins(12, 8, 12, 8)
+        ban_lay.setContentsMargins(16, 14, 16, 14)
         ban_lay.setSpacing(12)
-
-        lbl_top = QLabel("ÉTAT S.M.A.R.T.")
-        lbl_top.setStyleSheet(
-            "color: #808080; font-size: 10px; font-weight: 700; background: transparent;"
-        )
+        ban_lay.addWidget(icon_tile("pulse", 40, s_col, SURFACE2))
+        col = QVBoxLayout()
+        col.setSpacing(2)
+        lbl_top = QLabel("État S.M.A.R.T.")
+        lbl_top.setStyleSheet(f"color: {MUTED}; font-size: 12px;")
         lbl_val = QLabel(status)
-        lbl_val.setStyleSheet(
-            f"color: {s_col}; font-size: 14px; font-weight: 700; background: transparent;"
-        )
-        ban_lay.addWidget(lbl_top)
-        ban_lay.addWidget(lbl_val)
-
+        lbl_val.setStyleSheet(f"color: {s_col}; font-size: 17px; font-weight: 600;")
+        col.addWidget(lbl_top)
+        col.addWidget(lbl_val)
+        ban_lay.addLayout(col)
+        ban_lay.addStretch()
         predict = disk.get("PredictFailure", "")
         if predict and predict.upper() == "TRUE":
-            warn_lbl = QLabel("PANNE IMMINENTE PRÉDITE")
-            warn_lbl.setStyleSheet(
-                f"color: {_ERR}; font-size: 11px; font-weight: 700; background: transparent;"
-            )
-            ban_lay.addWidget(warn_lbl)
-
-        ban_lay.addStretch()
+            ban_lay.addWidget(badge("Panne imminente prédite", "err"))
         self._content_lay.addWidget(banner)
 
         size_bytes = int(disk.get("Size", 0) or 0)
@@ -364,39 +301,22 @@ class _SmartDialog(QDialog):
             ("Partitions", disk.get("Partitions", "—") or "—"),
         ]
 
-        grid = QGridLayout()
-        grid.setSpacing(6)
+        table = Card(name="SmartProps")
+        grid = QGridLayout(table)
+        grid.setContentsMargins(16, 10, 16, 10)
+        grid.setHorizontalSpacing(24)
+        grid.setVerticalSpacing(0)
         for i, (label, value) in enumerate(props):
-            card = QFrame()
-            card.setFixedHeight(52)
-            card.setStyleSheet(
-                "QFrame {"
-                "  background-color: #C0C0C0;"
-                "  border-top: 2px solid #FFFFFF; border-left: 2px solid #FFFFFF;"
-                "  border-bottom: 2px solid #808080; border-right: 2px solid #808080;"
-                "}"
-            )
-            c_lay = QVBoxLayout(card)
-            c_lay.setContentsMargins(10, 6, 10, 6)
-            c_lay.setSpacing(2)
-
-            lbl_h = QLabel(label.upper())
-            lbl_h.setStyleSheet(
-                "color: #808080; font-size: 9px; font-weight: 700; background: transparent;"
-            )
-            lbl_v = QLabel(value)
+            lbl_h = QLabel(label)
+            lbl_h.setStyleSheet(f"color: {MUTED}; font-size: 13px; padding: 7px 0px;")
+            lbl_v = QLabel(str(value))
             lbl_v.setWordWrap(True)
-            lbl_v.setStyleSheet(
-                "color: #000000; font-size: 11px; font-weight: 600; background: transparent;"
-            )
-            c_lay.addWidget(lbl_h)
-            c_lay.addWidget(lbl_v)
-            grid.addWidget(card, i // 2, i % 2)
-
-        grid_w = QWidget()
-        grid_w.setStyleSheet("background-color: #C0C0C0;")
-        grid_w.setLayout(grid)
-        self._content_lay.addWidget(grid_w)
+            lbl_v.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            lbl_v.setStyleSheet(f"color: {TEXT}; font-size: 13px; font-weight: 500;")
+            grid.addWidget(lbl_h, i, 0)
+            grid.addWidget(lbl_v, i, 1)
+        grid.setColumnStretch(1, 1)
+        self._content_lay.addWidget(table)
         self._content_lay.addStretch()
 
     @staticmethod
@@ -417,81 +337,60 @@ class _ToolCard(QFrame):
         self,
         title: str,
         desc: str,
-        badge: str,
+        badge_text: str,
         available: bool = False,
         action=None,
         detail: str = "",
         parent=None,
         button_text: str = "Ouvrir",
+        icon: str = "tools",
     ):
         super().__init__(parent)
         self.setObjectName("ToolCard")
-        self.setFixedHeight(84)
         self.setStyleSheet(
             "QFrame#ToolCard {"
-            f"  background-color: {_SURFACE};"
-            f"  border: 1px solid {_LINE};"
-            "  border-radius: 4px;"
+            "  background-color: #FFFFFF;"
+            f"  border: 1px solid {LINE};"
+            "  border-radius: 8px;"
             "}"
         )
 
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(16, 12, 14, 12)
+        lay.setContentsMargins(16, 14, 16, 14)
         lay.setSpacing(14)
+        lay.addWidget(icon_tile(icon, 42))
 
         txt = QVBoxLayout()
-        txt.setSpacing(4)
+        txt.setSpacing(3)
+        top = QHBoxLayout()
+        top.setSpacing(8)
         t = QLabel(title)
-        t.setStyleSheet(
-            f"color: {_TEXT}; font-size: 13px; font-weight: 800;"
-            f"font-family: {_FONT}; background: transparent;"
-        )
+        t.setStyleSheet(f"color: {TEXT}; font-size: 14px; font-weight: 600;")
+        top.addWidget(t)
+        top.addWidget(badge(badge_text, "neutral"))
+        top.addStretch()
+        txt.addLayout(top)
         d = QLabel(desc)
-        d.setStyleSheet(
-            f"color: {_SUB}; font-size: 12px;"
-            f"font-family: {_FONT}; background: transparent;"
-        )
-        txt.addWidget(t)
+        d.setWordWrap(True)
+        d.setStyleSheet(f"color: {SUB}; font-size: 13px;")
         txt.addWidget(d)
         lay.addLayout(txt, stretch=1)
 
-        bdg = QLabel(badge)
-        bdg.setFixedHeight(22)
-        bdg.setStyleSheet(
-            f"color: {_ACCENT}; font-size: 10px; font-weight: 800;"
-            f"background-color: {_SOFT_BLUE}; padding: 2px 8px;"
-            f"border: 1px solid {_LINE}; border-radius: 3px;"
-            f"font-family: {_FONT};"
-        )
-        lay.addWidget(bdg)
-
-        info_btn = QPushButton("?")
-        info_btn.setFixedSize(22, 22)
-        info_btn.setCursor(Qt.CursorShape.ArrowCursor)
-        info_btn.setToolTip("En savoir plus")
-        info_btn.setStyleSheet(
-            f"color: {_ACCENT}; font-weight: 800; font-family: {_FONT};"
-            f"background-color: {_SOFT_BLUE}; border: 1px solid {_LINE};"
-        )
+        info_btn = QPushButton("En savoir plus")
+        info_btn.setProperty("flat", True)
+        info_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         info_btn.clicked.connect(
             lambda checked, ti=title, de=detail: _InfoDialog(ti, de, self).exec()
         )
         lay.addWidget(info_btn)
 
         btn = QPushButton(button_text)
-        btn.setFixedSize(104, 32)
-        btn.setCursor(Qt.CursorShape.ArrowCursor)
+        btn.setMinimumWidth(96)
+        btn.setCursor(Qt.CursorShape.PointingHandCursor)
         if available:
             btn.clicked.connect(action)
         else:
             btn.setEnabled(False)
-            btn.setStyleSheet(
-                "QPushButton {"
-                "  background-color: #C0C0C0; color: #808080;"
-                "  border-top: 2px solid #FFFFFF; border-left: 2px solid #FFFFFF;"
-                "  border-bottom: 2px solid #808080; border-right: 2px solid #808080;"
-                "}"
-            )
         lay.addWidget(btn)
 
 
@@ -509,55 +408,29 @@ class ToolsScreen(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setStyleSheet(f"background-color: {_CARD};")
         self._smart_worker: _SmartWorker | None = None
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
-
-        # En-tete
-        hdr = QWidget()
-        hdr.setFixedHeight(62)
-        hdr.setStyleSheet(
-            f"background-color: {_PANEL}; border-bottom: 1px solid {_LINE};"
+        root.addWidget(
+            PageHeader(
+                "Outils avancés",
+                "Copier un disque fragile, vérifier sa santé, réparer des fichiers.",
+            )
         )
-        hr = QHBoxLayout(hdr)
-        hr.setContentsMargins(18, 10, 18, 10)
-        title = QLabel("Outils avancés")
-        title.setStyleSheet(
-            f"color: {_TEXT}; font-size: 15px; font-weight: 800;"
-            f"font-family: {_FONT}; background: transparent;"
-        )
-        hr.addWidget(title)
-        hr.addStretch()
-        root.addWidget(hdr)
 
-        # Zone scrollable
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setStyleSheet(f"QScrollArea {{ background-color: {_CARD}; border: none; }}")
 
         cw = QWidget()
-        cw.setStyleSheet(f"background-color: {_CARD};")
         lay = QVBoxLayout(cw)
-        lay.setContentsMargins(18, 16, 18, 18)
-        lay.setSpacing(8)
+        lay.setContentsMargins(PAGE_MARGIN, 4, PAGE_MARGIN, 24)
+        lay.setSpacing(10)
         lay.setAlignment(Qt.AlignmentFlag.AlignTop)
 
-        # Badge info
-        info_lbl = QLabel("Outils de maintenance et diagnostic disponibles pour Lumina V2 Windows.")
-        info_lbl.setWordWrap(True)
-        info_lbl.setStyleSheet(
-            f"background-color: {_SURFACE}; color: {_TEXT}; font-size: 12px;"
-            f"padding: 10px 12px; font-family: {_FONT};"
-            f"border: 1px solid {_LINE}; border-radius: 4px;"
-        )
-        lay.addWidget(info_lbl)
-        lay.addSpacing(4)
-
-        for title_t, desc, badge, available, detail, action_id in _TOOLS:
+        for title_t, desc, badge_text, available, detail, action_id in _TOOLS:
             effective_available = available
             if action_id == "launch_smart":
                 effective_available = effective_available and is_module_enabled("disk-health")
@@ -567,8 +440,9 @@ class ToolsScreen(QWidget):
             button_text = "Analyser" if action_id == "launch_smart" else "Ouvrir"
             lay.addWidget(
                 _ToolCard(
-                    title_t, desc, badge, effective_available, action, detail,
+                    title_t, desc, badge_text, effective_available, action, detail,
                     button_text=button_text,
+                    icon=_TOOL_ICONS.get(action_id or "", "tools"),
                 )
             )
 

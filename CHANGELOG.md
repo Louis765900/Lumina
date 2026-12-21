@@ -6,6 +6,26 @@ numéros de version suivent [Semantic Versioning](https://semver.org/lang/fr/).
 
 ## [Non publié]
 
+### Changé
+
+- Nouvelle interface, refaite de A à Z : thème clair et sobre, coins
+  légèrement arrondis, une seule couleur d'accent. La fenêtre utilise
+  désormais la vraie barre de titre du système (logo, réduire, agrandir,
+  fermer, déplacement et ancrage comme n'importe quelle application), sur
+  Windows, macOS et Linux.
+- Barre latérale classique avec icônes : « Récupération » (Disques, Cartes SD
+  et USB) et « Outils » (Partitions, Diagnostic, Outils avancés).
+- Tous les écrans et toutes les fenêtres suivent le même modèle : titre et
+  sous-titre, actions à droite, cartes blanches. Les icônes sont dessinées par
+  Lumina et restent nettes sur les écrans haute résolution.
+- Résultats : onglets de filtre, recherche avec loupe, cases à cocher sur les
+  miniatures, barre du bas avec le nombre de fichiers choisis et le bouton
+  « Récupérer » toujours visible ; le panneau de détails défile.
+- Scan : grand pourcentage, barre fine, liste des fichiers trouvés avec icône
+  par type et pastille d'état.
+- Captures d'écran et animations du README refaites avec la nouvelle
+  interface.
+
 ### Ajouté
 
 - Bouton « Protéger le disque » dans « Créer une image disque » (Windows) :
@@ -23,6 +43,9 @@ numéros de version suivent [Semantic Versioning](https://semver.org/lang/fr/).
 
 ### Corrigé
 
+- Accueil : les noms des analyses récentes ne disparaissent plus après le
+  passage de la souris. La liste des cartes SD et USB ne clignote plus toutes
+  les 5 secondes.
 - Résultats : « Tout sélectionner » prend tous les fichiers du filtre ou de
   la recherche (par exemple les 9 000 photos d'un disque), pas seulement les
   500 affichés. La sélection reste quand on charge la suite ou qu'on change

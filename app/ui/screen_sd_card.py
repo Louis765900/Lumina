@@ -1,41 +1,26 @@
 """
-Lumina — Ecran 3 : Cartes SD & Peripheriques externes (style Windows 98)
-Detection automatique des peripheriques amovibles, bouton scanner.
+Lumina — écran 3 : cartes SD et périphériques externes.
+Les clés USB, cartes mémoire et disques externes branchés, actualisés toutes
+les 5 secondes.
 """
 
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
 
 from app.ui.disk_refresh import DiskListWorker
-from app.ui.palette import (
-    ACCENT as _ACCENT,
-)
-from app.ui.palette import (
-    BEVEL_LIGHT as _BEVEL_LIGHT,
-)
-from app.ui.palette import (
-    BEVEL_SHADOW as _BEVEL_SHADOW,
-)
-from app.ui.palette import (
-    BORDER as _BORDER,
-)
-from app.ui.palette import (
-    CARD as _CARD,
-)
-from app.ui.palette import (
-    SUB as _SUB,
-)
-from app.ui.palette import (
-    TEXT as _TEXT,
-)
+from app.ui.glyphs import glyph
+from app.ui.palette import LINE, MUTED, SURFACE, TEXT
+from app.ui.widgets import PAGE_MARGIN, PageHeader, UsageBar, empty_state, icon_tile
 
 
 def _is_external(disk: dict) -> bool:
@@ -47,7 +32,7 @@ def _is_external(disk: dict) -> bool:
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-#  Carte de peripherique externe (Win98 raised frame)
+#  Carte de peripherique externe
 # ═══════════════════════════════════════════════════════════════════════════════
 
 class _DeviceCard(QFrame):
@@ -56,99 +41,42 @@ class _DeviceCard(QFrame):
     def __init__(self, disk: dict, parent=None):
         super().__init__(parent)
         self._disk = disk
-        self.setFixedHeight(60)
+        self.setObjectName("DeviceCard")
         self.setStyleSheet(
-            f"_DeviceCard {{"
-            f"  background-color: {_CARD};"
-            f"  border-top: 2px solid {_BEVEL_LIGHT};"
-            f"  border-left: 2px solid {_BEVEL_LIGHT};"
-            f"  border-bottom: 2px solid {_BEVEL_SHADOW};"
-            f"  border-right: 2px solid {_BEVEL_SHADOW};"
-            f"}}"
+            f"QFrame#DeviceCard {{ background-color: {SURFACE};"
+            f" border: 1px solid {LINE}; border-radius: 8px; }}"
         )
 
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(8, 6, 8, 6)
-        lay.setSpacing(10)
+        lay.setContentsMargins(16, 14, 16, 14)
+        lay.setSpacing(14)
+        lay.addWidget(icon_tile("sd" if "sd" in disk.get("name", "").lower() else "usb", 42))
 
-        # Badge type
-        badge = QLabel("USB")
-        badge.setFixedSize(28, 16)
-        badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        badge.setStyleSheet(
-            f"background-color: {_ACCENT}; color: {_BEVEL_LIGHT};"
-            "font-size: 9px; font-weight: 700; font-family: 'Work Sans', Arial;"
-        )
-        lay.addWidget(badge)
-
-        # Infos
         info = QVBoxLayout()
-        info.setSpacing(2)
-        name = disk.get("name", "Peripherique")
-        n_lbl = QLabel(name)
-        n_lbl.setStyleSheet(
-            f"color: {_TEXT}; font-size: 11px; font-weight: 700;"
-            "font-family: 'Work Sans', Arial; background: transparent;"
-        )
-
-        total    = disk.get("size_gb", 0.0)
-        used     = disk.get("used_gb", 0.0)
-        device   = disk.get("device", "")
-        size_txt = f"{used:.1f} / {total:.1f} Go" if used > 0 else f"{total:.1f} Go"
-        d_lbl = QLabel(f"{device}  |  {size_txt}")
-        d_lbl.setStyleSheet(
-            f"color: {_SUB}; font-size: 10px;"
-            "font-family: 'Work Sans', Arial; background: transparent;"
-        )
+        info.setSpacing(4)
+        n_lbl = QLabel(disk.get("name", "Périphérique"))
+        n_lbl.setStyleSheet(f"color: {TEXT}; font-size: 14px; font-weight: 600;")
+        total = disk.get("size_gb", 0.0)
+        used = disk.get("used_gb", 0.0)
+        device = disk.get("device", "")
+        size_txt = f"{used:.1f} Go utilisés sur {total:.1f} Go" if used > 0 else f"{total:.1f} Go"
+        d_lbl = QLabel(f"{device}  ·  {size_txt}")
+        d_lbl.setStyleSheet(f"color: {MUTED}; font-size: 12px;")
         info.addWidget(n_lbl)
         info.addWidget(d_lbl)
+        if total > 0 and used > 0:
+            bar = UsageBar(used / total)
+            bar.setMaximumWidth(320)
+            info.addWidget(bar)
         lay.addLayout(info, stretch=1)
 
-        # Bouton scanner
-        scan_btn = QPushButton("Scanner")
-        scan_btn.setFixedSize(70, 24)
-        scan_btn.setCursor(Qt.CursorShape.ArrowCursor)
+        scan_btn = QPushButton("Analyser")
+        scan_btn.setProperty("primary", True)
+        scan_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        scan_btn.setMinimumWidth(120)
+        scan_btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         scan_btn.clicked.connect(lambda: self.scan_requested.emit(self._disk))
         lay.addWidget(scan_btn)
-
-
-# ═══════════════════════════════════════════════════════════════════════════════
-#  Etat vide
-# ═══════════════════════════════════════════════════════════════════════════════
-
-class _EmptyState(QWidget):
-    refresh_clicked = pyqtSignal()
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        lay = QVBoxLayout(self)
-        lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        lay.setSpacing(12)
-
-        title = QLabel("Aucun peripherique externe detecte")
-        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        title.setStyleSheet(
-            f"color: {_TEXT}; font-size: 12px; font-weight: 700;"
-            "font-family: 'Work Sans', Arial; background: transparent;"
-        )
-        lay.addWidget(title)
-
-        sub = QLabel(
-            "Connectez une carte SD, une cle USB ou un appareil photo,\n"
-            "puis actualisez la liste."
-        )
-        sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        sub.setStyleSheet(
-            f"color: {_SUB}; font-size: 11px;"
-            "font-family: 'Work Sans', Arial; background: transparent;"
-        )
-        lay.addWidget(sub)
-
-        btn = QPushButton("Actualiser")
-        btn.setFixedSize(100, 26)
-        btn.setCursor(Qt.CursorShape.ArrowCursor)
-        btn.clicked.connect(self.refresh_clicked)
-        lay.addWidget(btn, alignment=Qt.AlignmentFlag.AlignCenter)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -160,48 +88,31 @@ class SdCardScreen(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setStyleSheet(f"background-color: {_CARD};")
         self._disk_worker: DiskListWorker | None = None
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        # En-tete
-        hdr = QWidget()
-        hdr.setFixedHeight(40)
-        hdr.setStyleSheet(
-            f"background-color: {_CARD}; border-bottom: 2px solid {_BORDER};"
+        header = PageHeader(
+            "Cartes SD et USB",
+            "Clés USB, cartes mémoire, appareils photo et disques externes branchés.",
         )
-        hr = QHBoxLayout(hdr)
-        hr.setContentsMargins(8, 4, 8, 4)
-
-        title = QLabel("Cartes SD & Peripheriques externes")
-        title.setStyleSheet(
-            f"color: {_TEXT}; font-size: 12px; font-weight: 700;"
-            "font-family: 'Work Sans', Arial; background: transparent;"
-        )
-        hr.addWidget(title)
-        hr.addStretch()
-
         self._refresh_btn = QPushButton("Actualiser")
-        self._refresh_btn.setFixedSize(80, 24)
-        self._refresh_btn.setToolTip("Actualiser")
+        self._refresh_btn.setIcon(QIcon(glyph("refresh", TEXT, 16)))
+        self._refresh_btn.setToolTip("Actualiser la liste")
         self._refresh_btn.clicked.connect(self.refresh)
-        hr.addWidget(self._refresh_btn)
-        root.addWidget(hdr)
+        header.add_action(self._refresh_btn)
+        root.addWidget(header)
 
-        # Contenu scrollable
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setStyleSheet(f"QScrollArea {{ background-color: {_CARD}; border: none; }}")
 
         self._content = QWidget()
-        self._content.setStyleSheet(f"background-color: {_CARD};")
         self._layout = QVBoxLayout(self._content)
-        self._layout.setContentsMargins(8, 8, 8, 8)
-        self._layout.setSpacing(6)
+        self._layout.setContentsMargins(PAGE_MARGIN, 4, PAGE_MARGIN, 24)
+        self._layout.setSpacing(10)
         self._layout.setAlignment(Qt.AlignmentFlag.AlignTop)
 
         scroll.setWidget(self._content)
@@ -220,8 +131,6 @@ class SdCardScreen(QWidget):
             return
 
         self._refresh_btn.setEnabled(False)
-        self._refresh_btn.setText("...")
-        self._clear_layout()
 
         self._disk_worker = DiskListWorker(self)
         self._disk_worker.loaded.connect(self._on_disks_loaded)
@@ -230,7 +139,6 @@ class SdCardScreen(QWidget):
 
     def _on_disk_worker_finished(self):
         self._refresh_btn.setEnabled(True)
-        self._refresh_btn.setText("Actualiser")
         if self._disk_worker:
             self._disk_worker.deleteLater()
             self._disk_worker = None
@@ -243,13 +151,19 @@ class SdCardScreen(QWidget):
         while self._layout.count():
             item = self._layout.takeAt(0)
             if w := item.widget():
+                w.hide()
                 w.deleteLater()
 
     def _render_disks(self, disks: list):
         if not disks:
-            empty = _EmptyState()
-            empty.refresh_clicked.connect(self.refresh)
-            self._layout.addWidget(empty)
+            self._layout.addWidget(
+                empty_state(
+                    "sd",
+                    "Aucun périphérique externe",
+                    "Branchez une carte SD, une clé USB ou un appareil photo : "
+                    "il apparaîtra ici en quelques secondes.",
+                )
+            )
             return
 
         for disk in disks:

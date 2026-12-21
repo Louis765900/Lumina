@@ -117,13 +117,10 @@ def main():
     app.setWindowIcon(app_icon())
     app.setQuitOnLastWindowClosed(False)
 
-    # Charger la feuille de style
-    qss_path = os.path.join(os.path.dirname(__file__), "app", "ui", "styles.qss")
-    try:
-        with open(qss_path, encoding="utf-8") as f:
-            app.setStyleSheet(f.read())
-    except FileNotFoundError:
-        app.setStyleSheet("QWidget { background-color: #0D0E1A; color: #FFFFFF; }")
+    # Thème : style Fusion, couleurs claires, police du système, styles.qss
+    from app.ui.theme import apply_theme
+
+    apply_theme(app)
 
     # Vérification des droits administrateur (root sur POSIX)
     if not is_admin():

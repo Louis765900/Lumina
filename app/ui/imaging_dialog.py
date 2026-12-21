@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 
 from PyQt6.QtCore import QRectF, Qt, QThread, pyqtSignal
-from PyQt6.QtGui import QColor, QPainter
+from PyQt6.QtGui import QColor, QPainter, QPainterPath
 from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -52,16 +52,17 @@ from app.core.imaging import (
 from app.core.platform import device_size, to_raw_device
 from app.core.recovery import default_recovery_dir, ensure_lumina_log
 from app.ui.palette import (
-    BEVEL_SHADOW,
     ERR,
+    LINE,
+    MUTED,
     OK,
     SUB,
+    SURFACE2,
     TEXT,
     WARN,
-    WIN98_GRAY,
-    WIN98_SILVER,
-    WIN98_WHITE,
+    WARN_BG,
 )
+from app.ui.widgets import Card, icon_tile
 
 _log = logging.getLogger("lumina.imaging")
 
@@ -69,7 +70,7 @@ _STATUS_COLORS = {
     FINISHED: QColor(OK),
     BAD: QColor(ERR),
     NON_TRIMMED: QColor(WARN),
-    NON_TRIED: QColor(WIN98_GRAY),
+    NON_TRIED: QColor("#E4E7EC"),
 }
 
 _PHASE_LABELS = {
@@ -181,7 +182,7 @@ class _MapBar(QWidget):
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
-        self.setFixedHeight(26)
+        self.setFixedHeight(18)
         self._size = 0
         self._ranges: list[tuple[int, int, str]] = []
 
@@ -192,7 +193,11 @@ class _MapBar(QWidget):
 
     def paintEvent(self, event) -> None:
         p = QPainter(self)
-        rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = QRectF(self.rect())
+        clip = QPainterPath()
+        clip.addRoundedRect(rect, 5, 5)
+        p.setClipPath(clip)
         p.fillRect(rect, _STATUS_COLORS[NON_TRIED])
         if self._size > 0:
             width = rect.width()
@@ -202,8 +207,6 @@ class _MapBar(QWidget):
                 x0 = rect.left() + width * start / self._size
                 w = max(1.0, width * (end - start) / self._size)
                 p.fillRect(QRectF(x0, rect.top(), w, rect.height()), _STATUS_COLORS[status])
-        p.setPen(QColor(BEVEL_SHADOW))
-        p.drawRect(rect)
         p.end()
 
 
@@ -219,11 +222,7 @@ class ImagingDialog(QDialog):
         super().__init__(parent)
         ensure_lumina_log()
         self.setWindowTitle("Lumina — Créer une image disque")
-        self.setMinimumSize(640, 520)
-        self.setStyleSheet(
-            f"QDialog {{ background-color: {WIN98_SILVER}; }} "
-            f"QLabel  {{ color: {TEXT}; background: transparent; }}"
-        )
+        self.setMinimumSize(700, 600)
 
         self.scan_request: dict | None = None
         self._disks: list[dict] = []
@@ -233,13 +232,17 @@ class ImagingDialog(QDialog):
         self._last_result: ImagingResult | None = None
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(14, 12, 14, 12)
-        root.setSpacing(10)
+        root.setContentsMargins(24, 20, 24, 18)
+        root.setSpacing(14)
 
+        head = QHBoxLayout()
+        head.setSpacing(14)
+        head.addWidget(icon_tile("image", 44), alignment=Qt.AlignmentFlag.AlignTop)
+        head_col = QVBoxLayout()
+        head_col.setSpacing(4)
         title = QLabel("Créer une image disque")
-        title.setStyleSheet("font-size: 13px; font-weight: 700;")
-        root.addWidget(title)
-
+        title.setStyleSheet(f"color: {TEXT}; font-size: 18px; font-weight: 600;")
+        head_col.addWidget(title)
         intro = QLabel(
             "Recommandé pour un disque ancien ou qui fait du bruit : Lumina lit le disque "
             "une seule fois et enregistre une copie complète (image). Toutes les analyses "
@@ -248,36 +251,48 @@ class ImagingDialog(QDialog):
             "à tout moment et reprendre plus tard."
         )
         intro.setWordWrap(True)
-        intro.setStyleSheet(f"color: {SUB}; font-size: 11px;")
-        root.addWidget(intro)
+        intro.setStyleSheet(f"color: {SUB}; font-size: 12px;")
+        head_col.addWidget(intro)
+        head.addLayout(head_col, 1)
+        root.addLayout(head)
 
-        form = QFormLayout()
-        form.setSpacing(8)
+        # ── Settings ──────────────────────────────────────────────────────
+        settings = Card(name="ImagingSettings")
+        form = QFormLayout(settings)
+        form.setContentsMargins(18, 16, 18, 16)
+        form.setHorizontalSpacing(14)
+        form.setVerticalSpacing(10)
+        form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
 
         src_row = QHBoxLayout()
+        src_row.setSpacing(8)
         self._src_combo = QComboBox()
-        self._src_combo.setMinimumWidth(380)
+        self._src_combo.setMinimumWidth(360)
         self._src_combo.currentIndexChanged.connect(self._on_source_changed)
         src_row.addWidget(self._src_combo, 1)
         self._refresh_btn = QPushButton("Actualiser")
+        self._refresh_btn.setAutoDefault(False)
         self._refresh_btn.clicked.connect(self._refresh_disks)
         src_row.addWidget(self._refresh_btn)
-        form.addRow("Disque source :", src_row)
+        form.addRow(self._form_label("Disque à copier"), src_row)
 
         dst_row = QHBoxLayout()
+        dst_row.setSpacing(8)
         self._dst_edit = QLineEdit()
         self._dst_edit.setPlaceholderText("Fichier image à créer (.img) sur un AUTRE disque")
         dst_row.addWidget(self._dst_edit, 1)
         self._browse_btn = QPushButton("Parcourir…")
+        self._browse_btn.setAutoDefault(False)
         self._browse_btn.clicked.connect(self._on_browse)
         dst_row.addWidget(self._browse_btn)
-        form.addRow("Image :", dst_row)
+        form.addRow(self._form_label("Enregistrer l'image"), dst_row)
 
         self._retries = QSpinBox()
         self._retries.setRange(0, 5)
         self._retries.setValue(1)
+        self._retries.setFixedWidth(90)
         self._retries.setToolTip("Nombre de nouvelles lectures des secteurs illisibles à la fin.")
-        form.addRow("Relectures des secteurs illisibles :", self._retries)
+        form.addRow(self._form_label("Relectures des zones illisibles"), self._retries)
 
         self._media_first = QCheckBox("Copier d'abord les photos et les vidéos (recommandé)")
         self._media_first.setChecked(True)
@@ -287,79 +302,102 @@ class ImagingDialog(QDialog):
             "Si le disque lâche en cours de route, l'essentiel est déjà sauvé."
         )
         form.addRow("", self._media_first)
-        root.addLayout(form)
 
         self._src_info = QLabel("")
         self._src_info.setWordWrap(True)
-        self._src_info.setStyleSheet(f"color: {SUB}; font-size: 11px;")
-        root.addWidget(self._src_info)
+        self._src_info.setStyleSheet(f"color: {MUTED}; font-size: 12px;")
+        form.addRow("", self._src_info)
+        root.addWidget(settings)
 
         # ── Protection (Windows) ──────────────────────────────────────────
         self._protected = False
         self._protect_worker: _ProtectWorker | None = None
-        prot_row = QHBoxLayout()
+        self._protect_box = QWidget()
+        self._protect_box.setObjectName("ProtectBox")
+        self._protect_box.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self._protect_box.setStyleSheet(
+            f"QWidget#ProtectBox {{ background-color: {WARN_BG}; border: 1px solid #F3D9AE;"
+            "border-radius: 8px; }"
+        )
+        prot_row = QHBoxLayout(self._protect_box)
+        prot_row.setContentsMargins(14, 10, 12, 10)
+        prot_row.setSpacing(12)
+        prot_row.addWidget(icon_tile("shield", 32, WARN, "#FDEBCB"))
         self._protect_lbl = QLabel(
             "Vieux disque ? Empêchez Windows de l'ouvrir pendant la copie : "
             "il ne sera plus bloqué ni fatigué par l'Explorateur."
         )
         self._protect_lbl.setWordWrap(True)
-        self._protect_lbl.setStyleSheet("font-size: 11px;")
+        self._protect_lbl.setStyleSheet(f"color: {TEXT}; font-size: 12px;")
         prot_row.addWidget(self._protect_lbl, 1)
         self._protect_btn = QPushButton("Protéger le disque")
+        self._protect_btn.setAutoDefault(False)
         self._protect_btn.clicked.connect(self._on_protect)
         prot_row.addWidget(self._protect_btn)
-        self._protect_box = QWidget()
-        self._protect_box.setLayout(prot_row)
-        prot_row.setContentsMargins(0, 0, 0, 0)
         self._protect_box.setVisible(mount_guard.supported())
         root.addWidget(self._protect_box)
 
         # ── Progress ──────────────────────────────────────────────────────
+        prog_card = Card(name="ImagingProgress")
+        prog = QVBoxLayout(prog_card)
+        prog.setContentsMargins(18, 14, 18, 16)
+        prog.setSpacing(10)
         self._phase_lbl = QLabel("En attente.")
-        self._phase_lbl.setStyleSheet("font-weight: 700;")
-        root.addWidget(self._phase_lbl)
+        self._phase_lbl.setStyleSheet(f"color: {TEXT}; font-size: 13px; font-weight: 600;")
+        prog.addWidget(self._phase_lbl)
 
         self._progress = QProgressBar()
         self._progress.setRange(0, 1000)
-        self._progress.setTextVisible(True)
+        self._progress.setTextVisible(False)
         self._progress.setFormat("0,0 %")
-        root.addWidget(self._progress)
+        prog.addWidget(self._progress)
 
+        map_title = QLabel("Carte du disque")
+        map_title.setStyleSheet(f"color: {SUB}; font-size: 12px;")
+        prog.addWidget(map_title)
         self._map_bar = _MapBar()
-        root.addWidget(self._map_bar)
+        prog.addWidget(self._map_bar)
 
         legend = QLabel(
-            f"<span style='color:{OK}'>■</span> sauvegardé &nbsp; "
-            f"<span style='color:{WARN}'>■</span> à relire secteur par secteur &nbsp; "
-            f"<span style='color:{ERR}'>■</span> illisible &nbsp; "
-            f"<span style='color:{WIN98_GRAY}'>■</span> pas encore lu"
+            f"<span style='color:{OK}'>●</span>&nbsp;sauvegardé &nbsp;&nbsp; "
+            f"<span style='color:{WARN}'>●</span>&nbsp;à relire secteur par secteur &nbsp;&nbsp; "
+            f"<span style='color:{ERR}'>●</span>&nbsp;illisible &nbsp;&nbsp; "
+            f"<span style='color:#C4C9D1'>●</span>&nbsp;pas encore lu"
         )
-        legend.setStyleSheet("font-size: 11px;")
-        root.addWidget(legend)
+        legend.setStyleSheet(f"color: {SUB}; font-size: 12px;")
+        prog.addWidget(legend)
 
         self._stats = QLabel("")
         self._stats.setStyleSheet(
-            f"background-color: {WIN98_WHITE}; border: 1px solid {BEVEL_SHADOW}; "
-            "padding: 6px; font-family: Consolas, monospace; font-size: 11px;"
+            f"background-color: {SURFACE2}; border: 1px solid {LINE}; border-radius: 6px;"
+            f"padding: 8px 10px; color: {TEXT}; font-size: 12px;"
         )
         self._stats.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        root.addWidget(self._stats)
+        self._stats.setVisible(False)
+        prog.addWidget(self._stats)
+        root.addWidget(prog_card)
         root.addStretch(1)
 
         # ── Buttons ───────────────────────────────────────────────────────
         btns = QHBoxLayout()
-        self._start_btn = QPushButton("Démarrer")
+        btns.setSpacing(8)
+        self._start_btn = QPushButton("Démarrer la copie")
+        self._start_btn.setProperty("primary", True)
         self._start_btn.clicked.connect(self._on_start)
         self._stop_btn = QPushButton("Arrêter")
         self._stop_btn.setEnabled(False)
+        self._stop_btn.setAutoDefault(False)
         self._stop_btn.clicked.connect(self._on_stop)
         self._scan_btn = QPushButton("Analyser cette image")
+        self._scan_btn.setProperty("primary", True)
         self._scan_btn.setEnabled(False)
+        self._scan_btn.setAutoDefault(False)
         self._scan_btn.clicked.connect(self._on_scan_image)
         # An image copied earlier (another day, another Lumina) can be
         # analysed as soon as it is chosen, without copying anything.
         self._dst_edit.textChanged.connect(self._refresh_scan_btn)
         self._close_btn = QPushButton("Fermer")
+        self._close_btn.setAutoDefault(False)
         self._close_btn.clicked.connect(self.close)
         btns.addWidget(self._start_btn)
         btns.addWidget(self._stop_btn)
@@ -369,6 +407,12 @@ class ImagingDialog(QDialog):
         root.addLayout(btns)
 
         self._refresh_disks()
+
+    @staticmethod
+    def _form_label(text: str) -> QLabel:
+        lbl = QLabel(text)
+        lbl.setStyleSheet(f"color: {SUB}; font-size: 12px;")
+        return lbl
 
     # ── Disk list ─────────────────────────────────────────────────────────
 
@@ -404,7 +448,7 @@ class ImagingDialog(QDialog):
                 f"⚠ Windows n'arrive pas à lire {', '.join(stuck)} : il bloque sur ce disque. "
                 "Cliquez sur « Protéger le disque » avant de démarrer la copie."
             )
-            self._protect_lbl.setStyleSheet(f"font-size: 11px; color: {ERR}; font-weight: 700;")
+            self._protect_lbl.setStyleSheet(f"font-size: 12px; color: {ERR}; font-weight: 600;")
 
     @staticmethod
     def _disk_label(d: dict) -> str:
@@ -457,7 +501,7 @@ class ImagingDialog(QDialog):
             self._protect_lbl.setText(
                 "La protection n'a pas pu être activée. Vous pouvez quand même lancer la copie."
             )
-            self._protect_lbl.setStyleSheet(f"font-size: 11px; color: {ERR};")
+            self._protect_lbl.setStyleSheet(f"font-size: 12px; color: {ERR};")
             return
         self._protected = True
         self._protect_btn.setEnabled(False)
@@ -466,7 +510,7 @@ class ImagingDialog(QDialog):
             "🛡 Protection active : Windows n'ouvre plus le vieux disque. "
             "Elle sera retirée à la fermeture de cette fenêtre."
         )
-        self._protect_lbl.setStyleSheet(f"font-size: 11px; color: {OK}; font-weight: 700;")
+        self._protect_lbl.setStyleSheet(f"font-size: 12px; color: {OK}; font-weight: 600;")
         note = ""
         if failed:
             note = (f"\n\n(La lettre {', '.join(failed)} n'a pas pu être retirée : "
@@ -655,6 +699,7 @@ class ImagingDialog(QDialog):
                 f"{_fmt_bytes(p.media_saved)} / {_fmt_bytes(p.media_bytes)} déjà sauvés"
             )
         self._stats.setText("\n".join(lines))
+        self._stats.setVisible(bool(lines))
 
     def _on_finished(self, result: ImagingResult) -> None:
         self._last_result = result

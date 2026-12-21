@@ -41,20 +41,20 @@ Product version: **v2.0.0-rc2**. The only place it is written is `app/core/versi
 ```
 main.py
   ├── _is_admin() → ShellExecuteW "runas" if not admin
-  ├── loads app/ui/styles.qss globally onto QApplication
+  ├── apply_theme(app) (app/ui/theme.py): Fusion style, light palette, UI font, styles.qss
   ├── ensure_setup_complete() → first-launch setup wizard if needed
-  └── launches MainWindow (frameless, WA_TranslucentBackground)
+  └── launches MainWindow (native OS title bar and frame)
 ```
 
 ### Window layout
 
 ```
-MainWindow (QMainWindow, frameless)
-  └── central QWidget "LuminaCentral" (gradient bg, border-radius 12px)
-       ├── TitleBar (44px, macOS traffic lights, drag-to-move, dbl-click maximize)
-       └── body QHBoxLayout
-            ├── Sidebar (240px fixed)
-            └── QStackedWidget (7 screens, IDX 0–6)
+MainWindow (QMainWindow, native frame: the OS draws title bar, icon and buttons)
+  └── central QWidget "LuminaCentral"
+       ├── body QHBoxLayout
+       │    ├── Sidebar "LuminaSidebar" (232px: brand, sections Récupération / Outils, NavItem rows, version)
+       │    └── QStackedWidget "LuminaStack" (7 screens, IDX 0–6)
+       └── status bar QFrame "LuminaStatus" (28px)
 ```
 
 ### Screen index map
@@ -93,7 +93,7 @@ ResultsScreen.new_scan_requested()      → show_home()
 ## Scan flow (step-by-step)
 
 1. User clicks a `DiskCard` → `HomeScreen.disk_selected(dict)` emitted
-2. `MainWindow._go_scan(disk)` opens `_ScanModeDialog` (modal, frameless)
+2. `MainWindow._go_scan(disk)` opens `_ScanModeDialog` (modal, native frame)
 3. User picks **Quick** or **Deep** → `disk["scan_mode"] = "quick" | "deep"`
 4. `ScanScreen.start_scan(disk)` called
 5. Production path creates `ScanWorker(disk, simulate=False)` and starts a real scan path
@@ -266,24 +266,28 @@ Both `file_carver.py` and `screen_results.py` independently set up the same `log
 
 ## Styling
 
-`app/ui/styles.qss` is loaded once onto `QApplication` at startup. It covers `QScrollBar`, `QComboBox`, `QListWidget`, `QProgressBar`, etc.
+`app/ui/theme.py` `apply_theme(app)` sets the Fusion style (same widgets on every OS), a light `QPalette`, the UI font (`palette.FONT_FAMILIES`, set with `QFont.setFamilies`: never put `font-family` in QSS or inline styles, Qt's QSS font lists are unreliable) and `app/ui/styles.qss`. The stylesheet names colours as `@TOKEN` (constants of `palette.py`) and images as `@IMG_*` (checkmark, chevrons), which `theme.py` draws with `glyphs.py` into a temp folder at start-up.
 
-Palette constants are **duplicated** as module-level strings in each screen file (`_BG`, `_ACCENT`, `_BORDER`, etc.) and in `main_window.py`. There is no shared palette module — inline widget styles use f-strings with these locals.
+- `app/ui/palette.py`: the only colour source. The old `WIN98_*` / `BEVEL_*` / `CARD` names remain as aliases of the new colours for old imports; do not use them in new code.
+- `app/ui/glyphs.py`: line icons drawn with QPainter (`glyph(name, color, size)` → `QPixmap`); no SVG plugin needed, sharp at any DPI. Add an icon with `@_icon("name")`.
+- `app/ui/widgets.py`: shared blocks — `PageHeader` (title, subtitle, actions on the right), `Card`, `section_title`, `muted`, `badge(text, kind)`, `icon_tile`, `UsageBar`, `empty_state`, `PAGE_MARGIN`.
+- Buttons: `setProperty("primary", True)` for the accent button, `"flat"` for link-style, `"danger"` for destructive. `:default` is not styled (Qt makes the focused dialog button default); in dialogs give secondary buttons `setAutoDefault(False)`.
 
 ### Color palette
 
 | Name | Value | Usage |
 |------|-------|-------|
-| BG | `#0D0E1A` / `#0F1120` | Window background gradient |
-| CARD | `rgba(255,255,255,0.04)` | Surface cards |
-| BORDER | `rgba(255,255,255,0.08)` | Card borders |
-| ACCENT | `#007AFF` | Primary blue |
-| OK | `#34C759` | Success green |
-| WARN | `#F59E0B` | Warning amber |
-| ERR | `#EF4444` | Error red |
-| TEXT | `#FFFFFF` / `#F1F5F9` | Primary text |
-| SUB | `#94A3B8` | Secondary text |
-| MUTED | `#64748B` | Tertiary / labels |
+| BG | `#F5F6F8` | Window and page background |
+| SIDEBAR | `#EEF0F3` | Sidebar |
+| SURFACE / SURFACE2 | `#FFFFFF` / `#F9FAFB` | Cards / insets, consoles |
+| LINE / LINE2 | `#E3E6EB` / `#D0D5DD` | Card borders / input borders |
+| ACCENT | `#1E66B5` | Primary blue (ACCENT_SOFT `#EAF2FB` for selected backgrounds) |
+| OK | `#15803D` | Success green (OK_BG) |
+| WARN | `#B45309` | Warning amber (WARN_BG) |
+| ERR | `#B42318` | Error red (ERR_BG) |
+| TEXT / TEXT2 | `#161B22` / `#344054` | Primary text |
+| SUB | `#475467` | Secondary text |
+| MUTED | `#6B7480` | Tertiary / labels |
 
 ---
 
@@ -293,8 +297,11 @@ Palette constants are **duplicated** as module-level strings in each screen file
 Never apply `QGraphicsOpacityEffect` to a widget that is already under another one in the same widget tree — Qt's QPainter crashes with a nested-effect error.
 
 - `_fade_to()` replaces the stack's effect (Qt deletes the old one) and ignores callbacks from older transitions
-- `_fade_wrap()` in `screen_home.py` calls `wrap.setGraphicsEffect(None)` in the animation's `finished` signal
-- Never put `QGraphicsDropShadowEffect` on a `DiskCard` that has an opacity effect on its wrapper
+- The home disk cards no longer fade in one by one: their own effect sat under the stack's and produced "QPainter::begin: A paint device can only be painted by one painter at a time". `_fade_wrap()` now returns the widget unchanged.
+- Never put a graphics effect on a widget inside the stack while a transition can run
+
+### Removing widgets from a layout
+Hide a widget before `deleteLater()` (`w.hide(); w.deleteLater()`): until the event loop deletes it, it is still painted, and a refresh shows the old card on top of the new ones.
 
 ### QSS border syntax
 `border-color: #xxx` is silently ignored by Qt. Always use `border: 1px solid #xxx`.
@@ -1130,6 +1137,18 @@ at their magic (257 / 32,769 bytes after the real start).
 - **Release**: [.github/workflows/release.yml](.github/workflows/release.yml) — on a `v*` tag, builds on windows-latest, refuses a tag that differs from `VERSION`, publishes `Lumina.exe` + `SHA256SUMS.txt` with notes from [scripts/release_notes.py](scripts/release_notes.py) (the `CHANGELOG.md` section, unwrapped). Tags with a suffix become pre-releases.
 - **Repo files**: new README (banner, badges, GIF tutorial, screenshots, rescue guide, CLI, roadmap), `CHANGELOG.md`, `CONTRIBUTING.md`, `SECURITY.md`, issue forms and PR template. The Jekyll `_config.yml`/`index.md` that sat in `.github/workflows/` (and failed as a workflow on every push) moved to `docs/`, which is now the Pages source.
 - **Tests**: `tests/test_release.py` (version single source, changelog section, notes), two UI tests (overlapping transitions, grid reflow), one FAT test (deleted folder).
+
+### Objectif 24 — New interface (light theme, native window frame)
+
+- **Why**: the custom frameless title bar (three empty squares, no logo) and the Win98 bevels looked dated; the app should look like a standard desktop application on Windows, macOS and Linux.
+- **Added**: `app/ui/theme.py` (`apply_theme`), `app/ui/glyphs.py` (QPainter line icons), `app/ui/widgets.py` (PageHeader, Card, badge, icon_tile, UsageBar, empty_state).
+- **Rewritten**: `app/ui/palette.py` (light tokens, old names kept as aliases), `app/ui/styles.qss` (whole app: buttons, inputs, combos, checkboxes, tables, scrollbars, menus, tooltips).
+- **Main window**: native frame and title bar (`setWindowIcon(app_icon())`), `Sidebar` with `NavItem` rows and sections, `_ScanModeDialog` with two `_ModeCard` choices, status bar.
+- **Screens**: home (disk cards with usage bar, "Analyses récentes" rows — fixes labels that turned white after hover), SD/USB (no more flicker every 5 s), partitions, diagnostic, tools, scan (big percent, thin bar, type icons, status pills), results (filter tabs, search with icon, checkbox on the picture, bottom action bar with selection count and "Récupérer", scrollable detail panel).
+- **Dialogs**: imaging, repair, setup wizard, S.M.A.R.T. and info dialogs.
+- **Docs**: `scripts/make_screenshots.py` applies the theme and draws a Windows 11 title bar around the offscreen frames; `docs/screenshots/*.png` and `docs/gifs/*.gif` regenerated; README and CHANGELOG updated.
+- **Decisions**: Fusion everywhere (identical look on each OS, native frame around it); no `font-family` in styles; icons drawn in code instead of SVG files; no per-card opacity effects.
+- **Test result**: 552 passed, 6 skipped; UI tests 28 passed, 1 skipped.
 
 ### Update policy
 

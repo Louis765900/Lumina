@@ -84,7 +84,7 @@ dossier d'origine quand le système de fichiers les connaît encore.
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/screenshots/home.png" alt="Accueil"><p align="center"><sub><b>Accueil</b> : disques internes et externes, scans récents</sub></p></td>
+    <td width="50%"><img src="docs/screenshots/home.png" alt="Accueil"><p align="center"><sub><b>Accueil</b> : disques internes et externes, analyses récentes</sub></p></td>
     <td width="50%"><img src="docs/screenshots/scan_mode.png" alt="Choix du mode de scan"><p align="center"><sub><b>Choix du scan</b> : rapide ou complet</sub></p></td>
   </tr>
   <tr>
@@ -236,6 +236,7 @@ Le code est organisé ainsi :
 - [x] Filtrage du bruit (zéro faux fichier sur des données aléatoires)
 - [x] Moteur natif Rust pour les images disque
 - [x] Logo, icône et documentation illustrée
+- [x] Interface claire et sobre, avec la vraie barre de titre du système
 - [ ] Moteur Rust sur les disques physiques (pas seulement les images)
 - [ ] Parcours complet d'APFS
 - [ ] Exécutable signé

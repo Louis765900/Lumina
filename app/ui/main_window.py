@@ -1,11 +1,14 @@
 """
-Lumina — Fenêtre principale Windows 98
-Fenêtre sans bordure, barre de titre Win98 (gradient bleu, boutons carres),
-sidebar grise, QStackedWidget pour les écrans.
+Lumina — main window.
+
+The window keeps the operating system's own frame (title bar, minimise,
+maximise and close buttons, snapping, the logo from the window icon): it
+looks native on Windows, macOS and Linux. Inside: a navigation column on the
+left, the screens in a QStackedWidget, a thin status bar at the bottom.
 """
 
-from PyQt6.QtCore import QEasingCurve, QPropertyAnimation, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QAction, QColor, QFont, QIcon, QLinearGradient, QPainter, QPixmap
+from PyQt6.QtCore import QEasingCurve, QPropertyAnimation, QRectF, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QAction, QColor, QPainter
 from PyQt6.QtWidgets import (
     QApplication,
     QDialog,
@@ -24,15 +27,20 @@ from PyQt6.QtWidgets import (
 )
 
 from app.core.version import DISPLAY_VERSION
-from app.ui.icons import app_pixmap
+from app.ui.glyphs import glyph
+from app.ui.icons import app_icon, app_pixmap
 from app.ui.palette import (
-    WIN98_NAVY as _NAVY,
-)
-from app.ui.palette import (
-    WIN98_TITLE1 as _TITLE1,
-)
-from app.ui.palette import (
-    WIN98_TITLE2 as _TITLE2,
+    ACCENT,
+    ACCENT_SOFT,
+    ACCENT_SOFT2,
+    BG,
+    LINE,
+    MUTED,
+    SIDEBAR,
+    SUB,
+    SURFACE,
+    TEXT,
+    TEXT2,
 )
 from app.ui.screen_home import HomeScreen
 from app.ui.screen_partitions import PartitionsScreen
@@ -51,175 +59,37 @@ IDX_PARTITIONS = 4
 IDX_REPAIR     = 5
 IDX_TOOLS      = 6
 
-
-# ═══════════════════════════════════════════════════════════════════════════════
-#  Bouton de controle Win98 (minimiser / maximiser / fermer)
-# ═══════════════════════════════════════════════════════════════════════════════
-
-class _Win98CtrlBtn(QPushButton):
-    """Bouton carre Win98 pour la barre de titre (17x15)."""
-
-    def __init__(self, symbol: str, parent=None):
-        super().__init__(symbol, parent)
-        self.setFixedSize(22, 20)
-        self.setCursor(Qt.CursorShape.ArrowCursor)
-        self._update_style(False)
-
-    def _update_style(self, pressed: bool):
-        if pressed:
-            ss = (
-                "QPushButton {"
-                "  background-color: rgba(255, 255, 255, 0.20);"
-                "  color: #FFFFFF;"
-                "  font-size: 11px; font-weight: 700;"
-                "  font-family: 'Segoe UI', 'Arial';"
-                "  border: 1px solid rgba(255, 255, 255, 0.35);"
-                "}"
-            )
-        else:
-            ss = (
-                "QPushButton {"
-                "  background-color: rgba(255, 255, 255, 0.12);"
-                "  color: #FFFFFF;"
-                "  font-size: 11px; font-weight: 700;"
-                "  font-family: 'Segoe UI', 'Arial';"
-                "  border: 1px solid rgba(255, 255, 255, 0.28);"
-                "}"
-                "QPushButton:hover {"
-                "  background-color: rgba(255, 255, 255, 0.22);"
-                "}"
-            )
-        self.setStyleSheet(ss)
-
-    def mousePressEvent(self, e):
-        self._update_style(True)
-        super().mousePressEvent(e)
-
-    def mouseReleaseEvent(self, e):
-        self._update_style(False)
-        super().mouseReleaseEvent(e)
+_HOVER_NAV = "#E3E7EC"
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-#  Barre de titre Win98
+#  Barre latérale
 # ═══════════════════════════════════════════════════════════════════════════════
 
-class TitleBar(QWidget):
-    """Barre de titre Win98 avec gradient bleu, icone, titre et 3 boutons carres."""
-
-    def __init__(self, win: "MainWindow", parent=None):
-        super().__init__(parent)
-        self._win      = win
-        self._drag_pos = None
-        self._active   = True
-
-        self.setFixedHeight(28)
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-
-        row = QHBoxLayout(self)
-        row.setContentsMargins(8, 3, 6, 3)
-        row.setSpacing(0)
-
-        # Icone 16x16
-        self._icon_lbl = QLabel()
-        self._icon_lbl.setFixedSize(18, 18)
-        self._icon_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._icon_lbl.setStyleSheet("background: transparent;")
-        self._icon_lbl.setPixmap(app_pixmap(16))
-        row.addWidget(self._icon_lbl)
-        row.addSpacing(4)
-
-        # Titre
-        self._title_lbl = QLabel(DISPLAY_VERSION)
-        self._title_lbl.setStyleSheet(
-            "color: #FFFFFF; font-size: 12px; font-weight: 700;"
-            "font-family: 'Segoe UI', 'Arial';"
-            "background: transparent;"
-        )
-        row.addWidget(self._title_lbl)
-        row.addStretch()
-
-        # Boutons de controle
-        self._min_btn   = _Win98CtrlBtn("_")
-        self._max_btn   = _Win98CtrlBtn("o")
-        self._close_btn = _Win98CtrlBtn("x")
-        self._min_btn.clicked.connect(win.showMinimized)
-        self._max_btn.clicked.connect(self._toggle_max)
-        self._close_btn.clicked.connect(win.close)
-
-        row.addSpacing(2)
-        row.addWidget(self._min_btn)
-        row.addSpacing(2)
-        row.addWidget(self._max_btn)
-        row.addSpacing(2)
-        row.addWidget(self._close_btn)
-
-    def _toggle_max(self):
-        if self._win.isMaximized():
-            self._win.showNormal()
-        else:
-            self._win.showMaximized()
-
-    def paintEvent(self, e):
-        p = QPainter(self)
-        grad = QLinearGradient(0, 0, self.width(), 0)
-        if self._active:
-            grad.setColorAt(0, QColor(_TITLE1))
-            grad.setColorAt(1, QColor(_TITLE2))
-        else:
-            grad.setColorAt(0, QColor("#808080"))
-            grad.setColorAt(1, QColor("#C0C0C0"))
-        p.fillRect(self.rect(), grad)
-        p.end()
-        super().paintEvent(e)
-
-    # Drag-to-move
-    def mousePressEvent(self, e):
-        if e.button() == Qt.MouseButton.LeftButton:
-            self._drag_pos = e.globalPosition().toPoint() - self._win.frameGeometry().topLeft()
-        super().mousePressEvent(e)
-
-    def mouseMoveEvent(self, e):
-        if e.buttons() == Qt.MouseButton.LeftButton and self._drag_pos:
-            self._win.move(e.globalPosition().toPoint() - self._drag_pos)
-        super().mouseMoveEvent(e)
-
-    def mouseReleaseEvent(self, e):
-        self._drag_pos = None
-        super().mouseReleaseEvent(e)
-
-    def mouseDoubleClickEvent(self, e):
-        if e.button() == Qt.MouseButton.LeftButton:
-            self._toggle_max()
-        super().mouseDoubleClickEvent(e)
-
-
-# ═══════════════════════════════════════════════════════════════════════════════
-#  Sidebar Win98
-# ═══════════════════════════════════════════════════════════════════════════════
 
 class NavItem(QWidget):
+    """One line of the navigation column: icon + label, a blue bar when active."""
+
     clicked = pyqtSignal(int)
 
     def __init__(self, icon: str, label: str, idx: int, parent=None):
         super().__init__(parent)
-        self._idx    = idx
+        self._idx = idx
+        self._icon = icon
         self._active = False
+        self._hover = False
 
-        self.setFixedHeight(34)
-        self.setCursor(Qt.CursorShape.ArrowCursor)
+        self.setFixedHeight(38)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
 
         row = QHBoxLayout(self)
-        row.setContentsMargins(14, 0, 12, 0)
-        row.setSpacing(9)
+        row.setContentsMargins(14, 0, 10, 0)
+        row.setSpacing(11)
 
-        self._ico = QLabel(icon)
-        self._ico.setFixedWidth(44)
+        self._ico = QLabel()
+        self._ico.setFixedSize(20, 20)
         self._ico.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._ico.setStyleSheet(
-            "font-size: 9px; font-weight: 800; font-family: 'Segoe UI', 'Arial';"
-            "background: transparent;"
-        )
 
         self._lbl = QLabel(label)
         self._lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
@@ -233,55 +103,43 @@ class NavItem(QWidget):
         self._refresh()
 
     def _refresh(self):
+        color = ACCENT if self._active else SUB
+        self._ico.setPixmap(glyph(self._icon, color, 19))
+        weight = 600 if self._active else 500
+        text = ACCENT if self._active else TEXT2
+        self._lbl.setStyleSheet(
+            f"color: {text}; font-size: 13px; font-weight: {weight}; background: transparent;"
+        )
+        self.update()
+
+    def paintEvent(self, e):
+        if not (self._active or self._hover):
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = QRectF(self.rect()).adjusted(0.5, 1.5, -0.5, -1.5)
         if self._active:
-            self.setStyleSheet(
-                "NavItem {"
-                "  background-color: #DDE8F6;"
-                "  border-left: 4px solid #163F73;"
-                "  border-top: 1px solid #C9D5E8;"
-                "  border-bottom: 1px solid #C9D5E8;"
-                "}"
-            )
-            self._lbl.setStyleSheet(
-                "color: #12396D; font-size: 12px; font-weight: 700;"
-                "font-family: 'Segoe UI', 'Arial'; background: transparent;"
-            )
-            self._ico.setStyleSheet(
-                "font-size: 9px; font-weight: 800; color: #12396D;"
-                "font-family: 'Segoe UI', 'Arial'; background: transparent;"
-            )
+            p.setPen(QColor(ACCENT_SOFT2))
+            p.setBrush(QColor(ACCENT_SOFT))
         else:
-            self.setStyleSheet(
-                "NavItem {"
-                "  background: transparent;"
-                "  border-left: 4px solid transparent;"
-                "  border-top: 1px solid transparent;"
-                "  border-bottom: 1px solid transparent;"
-                "}"
-            )
-            self._lbl.setStyleSheet(
-                "color: #243043; font-size: 12px; font-weight: 500;"
-                "font-family: 'Segoe UI', 'Arial'; background: transparent;"
-            )
-            self._ico.setStyleSheet(
-                "font-size: 9px; font-weight: 800; color: #667085;"
-                "font-family: 'Segoe UI', 'Arial'; background: transparent;"
-            )
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(_HOVER_NAV))
+        p.drawRoundedRect(rect, 6, 6)
+        if self._active:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(ACCENT))
+            h = 16
+            p.drawRoundedRect(QRectF(3, (self.height() - h) / 2, 3, h), 1.5, 1.5)
+        p.end()
 
     def enterEvent(self, e):
-        if not self._active:
-            self.setStyleSheet(
-                "NavItem {"
-                "  background-color: #F8FAFC;"
-                "  border-left: 4px solid #B7BEC9;"
-                "  border-top: 1px solid #DEE4EC;"
-                "  border-bottom: 1px solid #DEE4EC;"
-                "}"
-            )
+        self._hover = True
+        self.update()
         super().enterEvent(e)
 
     def leaveEvent(self, e):
-        self._refresh()
+        self._hover = False
+        self.update()
         super().leaveEvent(e)
 
     def mousePressEvent(self, e):
@@ -295,67 +153,76 @@ class Sidebar(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setFixedWidth(200)
+        self.setObjectName("LuminaSidebar")
+        self.setFixedWidth(232)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setStyleSheet(
-            "Sidebar {"
-            "  background-color: #F3F5F8;"
-            "  border-right: 1px solid #C4CAD4;"
-            "}"
+            f"QWidget#LuminaSidebar {{ background-color: {SIDEBAR};"
+            f" border-right: 1px solid {LINE}; }}"
         )
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(0, 12, 0, 12)
-        root.setSpacing(4)
+        root.setContentsMargins(10, 16, 10, 12)
+        root.setSpacing(2)
+
+        # Logo + nom
+        brand = QHBoxLayout()
+        brand.setContentsMargins(8, 0, 0, 0)
+        brand.setSpacing(10)
+        logo = QLabel()
+        logo.setFixedSize(32, 32)
+        logo.setPixmap(app_pixmap(32))
+        name_col = QVBoxLayout()
+        name_col.setSpacing(0)
+        name = QLabel("Lumina")
+        name.setStyleSheet(f"color: {TEXT}; font-size: 16px; font-weight: 700;")
+        tag = QLabel("Récupération de données")
+        tag.setStyleSheet(f"color: {MUTED}; font-size: 11px;")
+        name_col.addWidget(name)
+        name_col.addWidget(tag)
+        brand.addWidget(logo)
+        brand.addLayout(name_col)
+        brand.addStretch()
+        root.addLayout(brand)
+        root.addSpacing(20)
 
         self._items: list[NavItem] = []
 
-        # Section Récupération
         root.addWidget(self._section("Récupération"))
         for icon, label, idx in [
-            ("Disque", "Disques",      IDX_HOME),
-            ("Carte", "Cartes SD",    IDX_SD),
+            ("disk", "Disques", IDX_HOME),
+            ("sd", "Cartes SD et USB", IDX_SD),
         ]:
-            item = NavItem(icon, label, idx)
-            item.clicked.connect(self.nav_requested)
-            self._items.append(item)
-            root.addWidget(item)
+            self._add(root, icon, label, idx)
 
-        root.addSpacing(12)
-
-        # Section Outils
+        root.addSpacing(14)
         root.addWidget(self._section("Outils"))
         for icon, label, idx in [
-            ("Part.", "Partitions",   IDX_PARTITIONS),
-            ("Diag.", "Diagnostic",   IDX_REPAIR),
-            ("Outils", "Outils avancés", IDX_TOOLS),
+            ("partitions", "Partitions", IDX_PARTITIONS),
+            ("pulse", "Diagnostic", IDX_REPAIR),
+            ("tools", "Outils avancés", IDX_TOOLS),
         ]:
-            item = NavItem(icon, label, idx)
-            item.clicked.connect(self.nav_requested)
-            self._items.append(item)
-            root.addWidget(item)
+            self._add(root, icon, label, idx)
 
         root.addStretch()
 
-        # Version
         ver = QLabel(DISPLAY_VERSION)
-        ver.setStyleSheet(
-            "color: #475467; font-size: 11px; font-weight: 700;"
-            "font-family: 'Segoe UI', 'Arial';"
-            "background-color: #FFFFFF;"
-            "border: 1px solid #D0D5DD;"
-            "padding: 7px 10px;"
-        )
-        ver.setContentsMargins(12, 0, 12, 0)
+        ver.setContentsMargins(12, 0, 0, 0)
+        ver.setStyleSheet(f"color: {MUTED}; font-size: 11px;")
         root.addWidget(ver)
+
+    def _add(self, root: QVBoxLayout, icon: str, label: str, idx: int) -> None:
+        item = NavItem(icon, label, idx)
+        item.clicked.connect(self.nav_requested)
+        self._items.append(item)
+        root.addWidget(item)
 
     @staticmethod
     def _section(title: str) -> QLabel:
         lbl = QLabel(title.upper())
-        lbl.setContentsMargins(8, 4, 8, 2)
+        lbl.setContentsMargins(14, 0, 0, 6)
         lbl.setStyleSheet(
-            "color: #163F73; font-size: 10px; font-weight: 800;"
-            "font-family: 'Segoe UI', 'Arial'; background: transparent;"
-            "letter-spacing: 0px;"
+            f"color: {MUTED}; font-size: 11px; font-weight: 600; letter-spacing: 0.6px;"
         )
         return lbl
 
@@ -366,216 +233,130 @@ class Sidebar(QWidget):
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-#  Dialogue de choix du mode de scan (style Win98)
+#  Choix du mode d'analyse
 # ═══════════════════════════════════════════════════════════════════════════════
 
-class _ScanModeDialog(QDialog):
 
+class _ModeCard(QPushButton):
+    """A large selectable choice: icon, title, description."""
+
+    def __init__(self, icon: str, title: str, desc: str, badge: str = "", parent=None):
+        super().__init__(parent)
+        self.setCheckable(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFixedHeight(136)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self._icon_name = icon
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 14, 16, 14)
+        lay.setSpacing(6)
+        top = QHBoxLayout()
+        top.setSpacing(8)
+        self._ico = QLabel()
+        self._ico.setFixedSize(22, 22)
+        top.addWidget(self._ico)
+        self._title = QLabel(title)
+        top.addWidget(self._title)
+        top.addStretch()
+        if badge:
+            b = QLabel(badge)
+            b.setStyleSheet(
+                f"color: {ACCENT}; background: {ACCENT_SOFT}; border: 1px solid {ACCENT_SOFT2};"
+                "border-radius: 4px; padding: 1px 6px; font-size: 11px; font-weight: 600;"
+            )
+            top.addWidget(b)
+        lay.addLayout(top)
+        body = QLabel(desc)
+        body.setWordWrap(True)
+        body.setStyleSheet(f"color: {SUB}; font-size: 12px;")
+        lay.addWidget(body)
+        lay.addStretch()
+        self.toggled.connect(self._restyle)
+        self._restyle(False)
+
+    def _restyle(self, on: bool):
+        border = ACCENT if on else LINE
+        bg = ACCENT_SOFT if on else SURFACE
+        self.setStyleSheet(
+            f"QPushButton {{ background-color: {bg}; border: {2 if on else 1}px solid {border};"
+            " border-radius: 8px; text-align: left; padding: 0px; }"
+            f"QPushButton:hover {{ border: {2 if on else 1}px solid {ACCENT}; }}"
+        )
+        self._ico.setPixmap(glyph(self._icon_name, ACCENT if on else SUB, 22))
+        self._title.setStyleSheet(f"color: {TEXT}; font-size: 14px; font-weight: 600;")
+
+
+class _ScanModeDialog(QDialog):
     def __init__(self, disk: dict, parent=None):
         super().__init__(parent)
         self._chosen = "deep"
         self.setModal(True)
-        self.setFixedSize(400, 260)
-        self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Dialog)
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-
-        # Window outer raised border
-        self.setStyleSheet(
-            "QDialog {"
-            "  background-color: #C0C0C0;"
-            "  border-top: 2px solid #FFFFFF;"
-            "  border-left: 2px solid #FFFFFF;"
-            "  border-bottom: 2px solid #808080;"
-            "  border-right: 2px solid #808080;"
-            "}"
-        )
+        name = disk.get("name", "Disque")
+        self.setWindowTitle(f"Analyser — {name}")
+        self.setMinimumWidth(620)
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(2, 2, 2, 2)
-        root.setSpacing(0)
+        root.setContentsMargins(24, 22, 24, 20)
+        root.setSpacing(14)
 
-        # Title bar
-        self._drag_pos = None
-        title_bar = QWidget()
-        self._tb = title_bar  # set before installEventFilter: events arrive at once
-        title_bar.setFixedHeight(20)
-        title_bar.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        title_bar.installEventFilter(self)
-        tb_row = QHBoxLayout(title_bar)
-        tb_row.setContentsMargins(4, 2, 2, 2)
-        tb_row.setSpacing(0)
+        head = QLabel("Comment voulez-vous analyser ce disque ?")
+        head.setStyleSheet(f"color: {TEXT}; font-size: 17px; font-weight: 600;")
+        root.addWidget(head)
+        sub = QLabel(name)
+        sub.setStyleSheet(f"color: {SUB}; font-size: 13px;")
+        root.addWidget(sub)
 
-        name = disk.get("name", "Disque")
-        tb_lbl = QLabel(f"Choisir le mode de scan - {name}")
-        tb_lbl.setStyleSheet(
-            "color: #FFFFFF; font-size: 11px; font-weight: 700;"
-            "font-family: 'Work Sans', Arial; background: transparent;"
+        modes = QHBoxLayout()
+        modes.setSpacing(12)
+        self._quick_btn = _ModeCard(
+            "search",
+            "Scan rapide",
+            "Retrouve les fichiers avec leurs noms et leurs dossiers d'origine "
+            "(NTFS, FAT). Quelques minutes.",
         )
-        tb_row.addWidget(tb_lbl)
-        tb_row.addStretch()
-
-        close_btn = _Win98CtrlBtn("x")
-        close_btn.clicked.connect(self.reject)
-        tb_row.addWidget(close_btn)
-        root.addWidget(title_bar)
-
-        # Content area
-        content = QWidget()
-        content_lay = QVBoxLayout(content)
-        content_lay.setContentsMargins(12, 8, 12, 8)
-        content_lay.setSpacing(10)
-
-        # Mode cards row
-        modes_row = QHBoxLayout()
-        modes_row.setSpacing(8)
-
-        self._quick_btn = self._make_mode_card(
-            "Scan Rapide",
-            "Noms et dossiers\nd'origine (NTFS, FAT).\nDurée: 2-5 min.",
-            active=False,
-        )
-        self._deep_btn = self._make_mode_card(
-            "Scan Complet",
-            "Tous fichiers - photos,\nvidéos, docs.\nAnalyse par signature.",
-            active=True,
+        self._deep_btn = _ModeCard(
+            "disk",
+            "Scan complet",
+            "Parcourt tout le disque, secteur par secteur\u00a0: photos, vidéos et "
+            "documents, même effacés depuis longtemps.",
+            badge="Recommandé",
         )
         self._quick_btn.clicked.connect(lambda: self._select("quick"))
         self._deep_btn.clicked.connect(lambda: self._select("deep"))
-        modes_row.addWidget(self._quick_btn)
-        modes_row.addWidget(self._deep_btn)
-        content_lay.addLayout(modes_row)
+        modes.addWidget(self._quick_btn)
+        modes.addWidget(self._deep_btn)
+        root.addLayout(modes)
 
-        # Note
-        note_frame = QFrame()
-        note_frame.setStyleSheet(
-            "QFrame {"
-            "  background-color: #FFFFFF;"
-            "  border-top: 2px solid #808080;"
-            "  border-left: 2px solid #808080;"
-            "  border-bottom: 2px solid #FFFFFF;"
-            "  border-right: 2px solid #FFFFFF;"
-            "}"
-        )
-        note_lay = QHBoxLayout(note_frame)
-        note_lay.setContentsMargins(6, 4, 6, 4)
-        note = QLabel(
-            "Recommandé: Scan complet pour récupérer photos et vidéos perdues depuis longtemps."
-        )
-        note.setWordWrap(True)
-        note.setStyleSheet("font-size: 10px; color: #000000; background: transparent;")
-        note_lay.addWidget(note)
-        content_lay.addWidget(note_frame)
-
-        # Buttons row
+        root.addSpacing(4)
         btns = QHBoxLayout()
         btns.addStretch()
-
         cancel = QPushButton("Annuler")
-        cancel.setFixedSize(80, 24)
-        cancel.setCursor(Qt.CursorShape.ArrowCursor)
         cancel.clicked.connect(self.reject)
-
         start = QPushButton("Démarrer")
-        start.setFixedSize(80, 24)
-        start.setCursor(Qt.CursorShape.ArrowCursor)
+        start.setProperty("primary", True)
+        start.setDefault(True)
         start.clicked.connect(self.accept)
-
         btns.addWidget(cancel)
-        btns.addSpacing(8)
+        btns.addSpacing(6)
         btns.addWidget(start)
-        content_lay.addLayout(btns)
+        root.addLayout(btns)
 
-        root.addWidget(content)
-
-    def eventFilter(self, obj, event):
-        from PyQt6.QtCore import QEvent
-        if obj is self._tb:
-            if event.type() == QEvent.Type.MouseButtonPress:
-                if event.button() == Qt.MouseButton.LeftButton:
-                    self._drag_pos = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
-            elif event.type() == QEvent.Type.MouseMove:
-                if event.buttons() == Qt.MouseButton.LeftButton and self._drag_pos is not None:
-                    self.move(event.globalPosition().toPoint() - self._drag_pos)
-            elif event.type() == QEvent.Type.MouseButtonRelease:
-                self._drag_pos = None
-        return super().eventFilter(obj, event)
-
-    def paintEvent(self, e):
-        p = QPainter(self)
-        # Draw title bar gradient
-        grad = QLinearGradient(0, 0, self.width() - 4, 0)
-        grad.setColorAt(0, QColor(_TITLE1))
-        grad.setColorAt(1, QColor(_TITLE2))
-        p.fillRect(2, 2, self.width() - 4, 20, grad)
-        p.end()
-
-    def _make_mode_card(self, title: str, desc: str, active: bool) -> QPushButton:
-        btn = QPushButton()
-        btn.setFixedSize(172, 100)
-        btn.setCursor(Qt.CursorShape.ArrowCursor)
-
-        inner = QVBoxLayout(btn)
-        inner.setContentsMargins(8, 6, 8, 6)
-        inner.setSpacing(4)
-
-        head = QLabel(title)
-        head.setStyleSheet(
-            "color: #000000; font-size: 11px; font-weight: 700;"
-            "font-family: 'Work Sans', Arial; background: transparent;"
-        )
-        body = QLabel(desc)
-        body.setWordWrap(True)
-        body.setStyleSheet(
-            "color: #404040; font-size: 10px;"
-            "font-family: 'Work Sans', Arial; background: transparent;"
-        )
-        inner.addWidget(head)
-        inner.addWidget(body)
-        inner.addStretch()
-
-        self._style_mode(btn, active)
-        return btn
-
-    @staticmethod
-    def _style_mode(btn: QPushButton, active: bool):
-        if active:
-            btn.setStyleSheet(
-                "QPushButton {"
-                "  background-color: #C0C0C0;"
-                "  border-top: 2px solid #808080;"
-                "  border-left: 2px solid #808080;"
-                "  border-bottom: 2px solid #FFFFFF;"
-                "  border-right: 2px solid #FFFFFF;"
-                "  text-align: left;"
-                "}"
-            )
-        else:
-            btn.setStyleSheet(
-                "QPushButton {"
-                "  background-color: #C0C0C0;"
-                "  border-top: 2px solid #FFFFFF;"
-                "  border-left: 2px solid #FFFFFF;"
-                "  border-bottom: 2px solid #808080;"
-                "  border-right: 2px solid #808080;"
-                "  text-align: left;"
-                "}"
-                "QPushButton:hover {"
-                "  background-color: #D4D0C8;"
-                "}"
-            )
+        self._select("deep")
 
     def _select(self, mode: str):
         self._chosen = mode
-        self._style_mode(self._quick_btn, mode == "quick")
-        self._style_mode(self._deep_btn,  mode == "deep")
+        self._quick_btn.setChecked(mode == "quick")
+        self._deep_btn.setChecked(mode == "deep")
 
     def chosen_mode(self) -> str:
         return self._chosen
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-#  Fenetre principale Win98
+#  Fenêtre principale
 # ═══════════════════════════════════════════════════════════════════════════════
+
 
 class MainWindow(QMainWindow):
 
@@ -583,40 +364,20 @@ class MainWindow(QMainWindow):
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle(f"{DISPLAY_VERSION} — Data Recovery")
-        self.setMinimumSize(800, 560)
-        self.resize(1040, 680)
+        self.setWindowTitle("Lumina")
+        self.setWindowIcon(app_icon())
+        self.setMinimumSize(960, 620)
+        self.resize(1200, 760)
 
-        self.setWindowFlag(Qt.WindowType.FramelessWindowHint)
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-
-        # Widget central — silver base with raised outer bevel
         central = QWidget()
         central.setObjectName("LuminaCentral")
-        central.setStyleSheet(
-            "QWidget#LuminaCentral {"
-            "  background-color: #E6E9EF;"
-            "  border: 1px solid #AAB3C0;"
-            "}"
-        )
+        central.setStyleSheet(f"QWidget#LuminaCentral {{ background-color: {BG}; }}")
         self.setCentralWidget(central)
 
         root = QVBoxLayout(central)
-        root.setContentsMargins(1, 1, 1, 1)
+        root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        # Barre de titre
-        self._title_bar = TitleBar(self)
-        root.addWidget(self._title_bar)
-
-        # Separateur sous titre
-        sep = QFrame()
-        sep.setFrameShape(QFrame.Shape.HLine)
-        sep.setFixedHeight(1)
-        sep.setStyleSheet("background-color: #B7BEC9; border: 0px;")
-        root.addWidget(sep)
-
-        # Corps : sidebar + contenu
         body = QHBoxLayout()
         body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(0)
@@ -625,33 +386,25 @@ class MainWindow(QMainWindow):
         self._sidebar.nav_requested.connect(self._on_nav)
         body.addWidget(self._sidebar)
 
-        # Separateur vertical
-        vsep = QFrame()
-        vsep.setFrameShape(QFrame.Shape.VLine)
-        vsep.setFixedWidth(1)
-        vsep.setStyleSheet("background-color: #C4CAD4; border: 0px;")
-        body.addWidget(vsep)
-
         self._stack = QStackedWidget()
-        self._stack.setStyleSheet("QStackedWidget { background-color: #E6E9EF; }")
+        self._stack.setObjectName("LuminaStack")
+        self._stack.setStyleSheet(f"QStackedWidget#LuminaStack {{ background-color: {BG}; }}")
         body.addWidget(self._stack, stretch=1)
 
         root.addLayout(body, stretch=1)
 
-        # Barre de statut
-        status_bar = QWidget()
-        status_bar.setFixedHeight(26)
+        # Barre d'état
+        status_bar = QFrame()
+        status_bar.setObjectName("LuminaStatus")
+        status_bar.setFixedHeight(28)
         status_bar.setStyleSheet(
-            "background-color: #FFFFFF; border-top: 1px solid #B7BEC9;"
+            f"QFrame#LuminaStatus {{ background-color: {SURFACE}; border-top: 1px solid {LINE}; }}"
         )
         sb_row = QHBoxLayout(status_bar)
-        sb_row.setContentsMargins(8, 0, 8, 0)
+        sb_row.setContentsMargins(14, 0, 14, 0)
         sb_row.setSpacing(0)
         self._status_lbl = QLabel("Prêt")
-        self._status_lbl.setStyleSheet(
-            "color: #243043; font-size: 11px; font-weight: 600;"
-            "background: transparent; font-family: 'Segoe UI', Arial;"
-        )
+        self._status_lbl.setStyleSheet(f"color: {SUB}; font-size: 12px;")
         sb_row.addWidget(self._status_lbl)
         sb_row.addStretch()
         root.addWidget(status_bar)
@@ -687,17 +440,8 @@ class MainWindow(QMainWindow):
 
     def _init_tray(self):
         self._tray = QSystemTrayIcon(self)
-
-        pix = QPixmap(32, 32)
-        pix.fill(QColor(_NAVY))
-        p = QPainter(pix)
-        p.setPen(QColor("#FFFFFF"))
-        p.setFont(QFont("Segoe UI", 16, QFont.Weight.Bold))
-        p.drawText(pix.rect(), Qt.AlignmentFlag.AlignCenter, "L")
-        p.end()
-
-        self._tray.setIcon(QIcon(pix))
-        self._tray.setToolTip(f"{DISPLAY_VERSION} Data Recovery")
+        self._tray.setIcon(app_icon())
+        self._tray.setToolTip(DISPLAY_VERSION)
 
         menu = QMenu()
         restore_act = QAction("Restaurer", self)

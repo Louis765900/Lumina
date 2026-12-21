@@ -1,7 +1,7 @@
 """
-Lumina — Ecran 1 : Scan en cours (style Windows 98)
-Barre de progression Win98, log de fichiers en temps reel,
-pause / reprise / annulation, ETA, chronometre.
+Lumina — Scan en cours.
+Barre de progression, fichiers trouvés en temps réel,
+pause / reprise / annulation, temps restant, chronomètre.
 """
 
 import json
@@ -10,11 +10,10 @@ import time
 from collections import deque
 from pathlib import Path
 
-from PyQt6.QtCore import Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QBrush, QColor, QPainter
+from PyQt6.QtCore import QRectF, QSize, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QBrush, QColor, QIcon, QPainter
 from PyQt6.QtWidgets import (
     QAbstractItemView,
-    QFrame,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -29,38 +28,24 @@ from PyQt6.QtWidgets import (
 from app.core.i18n import t
 from app.core.recovery import ensure_lumina_log
 from app.core.settings import is_demo_enabled
+from app.ui.glyphs import glyph
 from app.ui.palette import (
-    ACCENT as _ACCENT,
+    ACCENT,
+    ACCENT_SOFT,
+    ACCENT_SOFT2,
+    HOVER,
+    LINE,
+    MUTED,
+    OK,
+    OK_BG,
+    SUB,
+    SURFACE,
+    TEXT,
+    WARN,
+    WARN_BG,
 )
-from app.ui.palette import (
-    BEVEL_LIGHT as _BEVEL_LIGHT,
-)
-from app.ui.palette import (
-    MUTED as _MUTED,
-)
-from app.ui.palette import (
-    OK as _OK,
-)
-from app.ui.palette import (
-    OK_BG as _OK_BG,
-)
-from app.ui.palette import (
-    SUB as _SUB,
-)
-from app.ui.palette import (
-    TEXT as _TEXT,
-)
-from app.ui.palette import (
-    WARN as _WARN,
-)
+from app.ui.widgets import PAGE_MARGIN, Card, PageHeader, muted, section_title
 from app.workers.scan_worker import ScanWorker
-
-_PANEL = "#F8FAFC"
-_SURFACE = "#FFFFFF"
-_LINE = "#D0D5DD"
-_SOFT_BLUE = "#EAF2FB"
-_SOFT_WARN = "#FFF4E5"
-_FONT = "'Segoe UI', Arial"
 
 # Categories de types pour le compteur live
 _CAT_MAP: dict[str, set[str]] = {
@@ -73,37 +58,32 @@ _CAT_MAP: dict[str, set[str]] = {
     "Archives":  {"ZIP","RAR","7Z","GZ","BZ2","XZ","TAR","ISO","EPUB","CAB","SWF"},
 }
 
-# Icones par type de fichier (ASCII-friendly)
-_ICONS: dict[str, str] = {
-    "JPG": "IMG", "JPEG": "IMG", "PNG": "IMG", "BMP": "IMG",
-    "GIF": "IMG", "TIFF": "IMG", "WEBP": "IMG", "HEIC": "IMG", "PSD": "IMG",
-    "MP4": "VID", "MOV": "VID", "MKV": "VID", "AVI": "VID",
-    "FLV": "VID", "WMV": "VID", "MPG": "VID",
-    "MP3": "AUD", "WAV": "AUD", "FLAC": "AUD", "AAC": "AUD", "OGG": "AUD",
-    "PDF": "DOC", "DOC": "DOC", "DOCX": "DOC",
-    "XLS": "XLS", "XLSX": "XLS", "PPT": "PPT", "PPTX": "PPT",
-    "ZIP": "ARC", "RAR": "ARC", "7Z": "ARC", "GZ": "ARC",
-    "EXE": "EXE", "DLL": "DLL", "SQLITE": "DB", "PST": "EML",
+# Icone de chaque categorie
+_CAT_GLYPH: dict[str, str] = {
+    "Images": "image", "Vidéos": "video", "Audio": "audio",
+    "Documents": "report", "Archives": "archive", "Autres": "file",
 }
 
 
+def _category_of(ext: str) -> str:
+    for cat, types in _CAT_MAP.items():
+        if ext in types:
+            return cat
+    return "Autres"
+
+
 # ═══════════════════════════════════════════════════════════════════════════════
-#  Barre de progression Win98 (segments bleus)
+#  Barre de progression
 # ═══════════════════════════════════════════════════════════════════════════════
 
-class _Win98ProgressBar(QWidget):
-    """Barre de progression Win98 segmentee."""
+class _ProgressBar(QWidget):
+    """Barre fine et arrondie ; orange quand le scan est en pause."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._value   = 0
         self._paused  = False
-        self.setFixedHeight(24)
-        self.setStyleSheet(
-            f"background-color: {_SURFACE};"
-            f"border: 1px solid {_LINE};"
-            "border-radius: 3px;"
-        )
+        self.setFixedHeight(8)
 
     def set_value(self, v: int):
         self._value = max(0, min(100, v))
@@ -115,28 +95,20 @@ class _Win98ProgressBar(QWidget):
 
     def paintEvent(self, _):
         p = QPainter(self)
-        w = self.width()
-        h = self.height()
-
-        p.fillRect(0, 0, w, h, QColor(_SURFACE))
-
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(Qt.PenStyle.NoPen)
+        r = QRectF(self.rect())
+        p.setBrush(QColor("#E7EAEE"))
+        p.drawRoundedRect(r, 4, 4)
         if self._value > 0:
-            fill_w = int(w * self._value / 100)
-            color  = QColor(_WARN) if self._paused else QColor("#1C6EAE")
-
-            p.fillRect(1, 1, max(0, fill_w - 2), h - 2, color)
-            stripe = QColor("#FFFFFF")
-            stripe.setAlpha(35)
-            x = 6
-            while x < fill_w:
-                p.fillRect(x, 1, 2, h - 2, stripe)
-                x += 14
-
+            p.setBrush(QColor(WARN if self._paused else ACCENT))
+            w = max(8.0, r.width() * self._value / 100)
+            p.drawRoundedRect(QRectF(0, 0, w, r.height()), 4, 4)
         p.end()
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-#  Ecran de scan Win98
+#  Ecran de scan
 # ═══════════════════════════════════════════════════════════════════════════════
 
 ensure_lumina_log()
@@ -150,7 +122,6 @@ class ScanScreen(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setStyleSheet("background-color: #E6E9EF;")
         self._worker: ScanWorker | None = None
         self._disk: dict = {}
         self._found_count  = 0
@@ -176,116 +147,58 @@ class ScanScreen(QWidget):
         self._flush_timer.setInterval(200)
         self._flush_timer.timeout.connect(self._flush_found)
 
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(18, 18, 18, 18)
-        outer.setSpacing(14)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
 
         # ── En-tete ────────────────────────────────────────────────────────────
-        hdr_frame = QFrame()
-        hdr_frame.setObjectName("ScanHeaderPanel")
-        hdr_frame.setFixedHeight(86)
-        hdr_frame.setStyleSheet(
-            "QFrame#ScanHeaderPanel {"
-            f"  background-color: {_PANEL};"
-            f"  border: 1px solid {_LINE};"
-            "  border-radius: 4px;"
-            "}"
-        )
-        hdr_lay = QHBoxLayout(hdr_frame)
-        hdr_lay.setContentsMargins(18, 12, 18, 12)
-        hdr_lay.setSpacing(16)
-
-        left_col = QVBoxLayout()
-        left_col.setSpacing(6)
-        self._title    = QLabel("Analyse en cours...")
-        self._disk_lbl = QLabel("")
-        self._title.setStyleSheet(
-            f"color: {_TEXT}; font-size: 17px; font-weight: 800;"
-            f"font-family: {_FONT}; background: transparent;"
-        )
-        self._disk_lbl.setStyleSheet(
-            f"color: {_SUB}; font-size: 12px;"
-            f"font-family: {_FONT}; background: transparent;"
-        )
-        left_col.addWidget(self._title)
-        left_col.addWidget(self._disk_lbl)
-        hdr_lay.addLayout(left_col)
-        hdr_lay.addStretch()
-
+        header = PageHeader("Analyse en cours…", " ")
+        self._title = header.title
+        self._disk_lbl = header.subtitle
         self._pause_btn = QPushButton("Pause")
-        self._pause_btn.setFixedSize(96, 34)
+        self._pause_btn.setIcon(QIcon(glyph("pause", TEXT, 16)))
+        self._pause_btn.setMinimumWidth(110)
         self._pause_btn.clicked.connect(self._on_pause)
-        hdr_lay.addWidget(self._pause_btn)
-
+        header.add_action(self._pause_btn)
         self._cancel_btn = QPushButton("Annuler")
-        self._cancel_btn.setFixedSize(96, 34)
+        self._cancel_btn.setMinimumWidth(96)
         self._cancel_btn.clicked.connect(self._on_cancel)
-        hdr_lay.addSpacing(2)
-        hdr_lay.addWidget(self._cancel_btn)
-        outer.addWidget(hdr_frame)
+        header.add_action(self._cancel_btn)
+        root.addWidget(header)
 
-        # ── Barre de progression ───────────────────────────────────────────────
-        prog_frame = QFrame()
-        prog_frame.setObjectName("ScanProgressPanel")
-        prog_frame.setStyleSheet(
-            "QFrame#ScanProgressPanel {"
-            f"  background-color: {_PANEL};"
-            f"  border: 1px solid {_LINE};"
-            "  border-radius: 4px;"
-            "}"
-        )
-        prog_lay = QVBoxLayout(prog_frame)
-        prog_lay.setContentsMargins(14, 12, 14, 12)
-        prog_lay.setSpacing(8)
+        body = QVBoxLayout()
+        body.setContentsMargins(PAGE_MARGIN, 4, PAGE_MARGIN, PAGE_MARGIN)
+        body.setSpacing(14)
+        root.addLayout(body, stretch=1)
 
-        self._prog_bar = _Win98ProgressBar()
+        # ── Progression ────────────────────────────────────────────────────────
+        prog_card = Card(name="ScanProgressPanel")
+        prog_lay = QVBoxLayout(prog_card)
+        prog_lay.setContentsMargins(20, 16, 20, 16)
+        prog_lay.setSpacing(12)
+
+        top = QHBoxLayout()
+        top.setSpacing(16)
+        self._pct_lbl = QLabel("0%")
+        self._pct_lbl.setMinimumWidth(84)
+        self._pct_lbl.setStyleSheet(f"color: {TEXT}; font-size: 30px; font-weight: 600;")
+        top.addWidget(self._pct_lbl, alignment=Qt.AlignmentFlag.AlignVCenter)
+        status_col = QVBoxLayout()
+        status_col.setSpacing(2)
+        self._status_lbl = QLabel("Initialisation…")
+        self._status_lbl.setStyleSheet(f"color: {TEXT}; font-size: 13px; font-weight: 600;")
+        self._eta_lbl = QLabel("")
+        self._eta_lbl.setStyleSheet(f"color: {SUB}; font-size: 12px;")
+        status_col.addWidget(self._status_lbl)
+        status_col.addWidget(self._eta_lbl)
+        top.addLayout(status_col, stretch=1)
+        prog_lay.addLayout(top)
+
+        self._prog_bar = _ProgressBar()
         prog_lay.addWidget(self._prog_bar)
 
-        prog_info = QHBoxLayout()
-        self._pct_lbl = QLabel("0%")
-        self._pct_lbl.setStyleSheet(
-            f"color: {_TEXT}; font-size: 13px; font-weight: 800; background: transparent;"
-            f"font-family: {_FONT};"
-        )
-        self._status_lbl = QLabel("Initialisation...")
-        self._status_lbl.setStyleSheet(
-            f"color: {_ACCENT}; font-size: 12px; font-weight: 600; background: transparent;"
-            f"font-family: {_FONT};"
-        )
-        self._eta_lbl = QLabel("")
-        self._eta_lbl.setStyleSheet(
-            f"color: {_SUB}; font-size: 12px; background: transparent;"
-            f"font-family: {_FONT};"
-        )
-        prog_info.addWidget(self._pct_lbl)
-        prog_info.addSpacing(8)
-        prog_info.addWidget(self._status_lbl, stretch=1)
-        prog_info.addWidget(self._eta_lbl)
-        prog_lay.addLayout(prog_info)
-        outer.addWidget(prog_frame)
-
-        # ── Bouton "Lancer le Deep Scan" ───────────────────────────────────────
-        self._deep_scan_btn = QPushButton("Lancer le Scan Complet")
-        self._deep_scan_btn.setFixedHeight(32)
-        self._deep_scan_btn.clicked.connect(self._on_switch_to_deep)
-        self._deep_scan_btn.hide()
-        outer.addWidget(self._deep_scan_btn)
-
-        # ── Compteurs stats ────────────────────────────────────────────────────
-        stats_frame = QFrame()
-        stats_frame.setObjectName("ScanStatsPanel")
-        stats_frame.setFixedHeight(58)
-        stats_frame.setStyleSheet(
-            "QFrame#ScanStatsPanel {"
-            f"  background-color: {_PANEL};"
-            f"  border: 1px solid {_LINE};"
-            "  border-radius: 4px;"
-            "}"
-        )
-        stats_row = QHBoxLayout(stats_frame)
-        stats_row.setContentsMargins(14, 10, 14, 10)
-        stats_row.setSpacing(10)
-
+        stats_row = QHBoxLayout()
+        stats_row.setSpacing(8)
         self._counter_lbl = QLabel("0 fichier détecté")
         self._counter_lbl.setStyleSheet(self._metric_style(strong=True))
         self._speed_lbl = QLabel("")
@@ -297,22 +210,24 @@ class ScanScreen(QWidget):
         self._bad_lbl = QLabel("")
         self._bad_lbl.setStyleSheet(self._metric_style(warn=True))
         self._bad_lbl.hide()
-
         stats_row.addWidget(self._counter_lbl)
-        stats_row.addWidget(self._speed_lbl)
         stats_row.addWidget(self._elapsed_lbl)
+        stats_row.addWidget(self._speed_lbl)
         stats_row.addWidget(self._bad_lbl)
         stats_row.addStretch()
-        outer.addWidget(stats_frame)
+        prog_lay.addLayout(stats_row)
+        body.addWidget(prog_card)
+
+        # ── Bouton "Lancer le scan complet" ────────────────────────────────────
+        self._deep_scan_btn = QPushButton("Lancer le scan complet")
+        self._deep_scan_btn.setProperty("primary", True)
+        self._deep_scan_btn.clicked.connect(self._on_switch_to_deep)
+        self._deep_scan_btn.hide()
+        body.addWidget(self._deep_scan_btn, alignment=Qt.AlignmentFlag.AlignLeft)
 
         # ── Compteurs par categorie ────────────────────────────────────────────
-        cat_frame = QFrame()
-        cat_frame.setFixedHeight(38)
-        cat_frame.setStyleSheet("background-color: transparent; border: 0px;")
-        cat_row = QHBoxLayout(cat_frame)
-        cat_row.setContentsMargins(0, 0, 0, 0)
+        cat_row = QHBoxLayout()
         cat_row.setSpacing(8)
-
         self._cat_lbls: dict[str, QLabel] = {}
         for cat in ("Images", "Vidéos", "Audio", "Documents", "Archives", "Autres"):
             lbl = QLabel(f"{cat}: 0")
@@ -320,38 +235,20 @@ class ScanScreen(QWidget):
             self._cat_lbls[cat] = lbl
             cat_row.addWidget(lbl)
         cat_row.addStretch()
-        outer.addWidget(cat_frame)
+        body.addLayout(cat_row)
 
-        # ── Log en temps reel ──────────────────────────────────────────────────
-        log_frame = QFrame()
-        log_frame.setObjectName("ScanLogPanel")
-        log_frame.setStyleSheet(
-            "QFrame#ScanLogPanel {"
-            f"  background-color: {_SURFACE};"
-            f"  border: 1px solid {_LINE};"
-            "  border-radius: 4px;"
-            "}"
-        )
-        log_col = QVBoxLayout(log_frame)
+        # ── Fichiers trouves en temps reel ─────────────────────────────────────
+        log_card = Card(name="ScanLogPanel")
+        log_col = QVBoxLayout(log_card)
         log_col.setContentsMargins(0, 0, 0, 0)
         log_col.setSpacing(0)
 
-        # En-tete du log
-        log_hdr = QWidget()
-        log_hdr.setFixedHeight(38)
-        log_hdr.setStyleSheet(
-            f"background-color: {_ACCENT}; border: 0px; border-radius: 4px;"
-        )
-        hdr_l = QHBoxLayout(log_hdr)
-        hdr_l.setContentsMargins(14, 0, 14, 0)
-        log_title = QLabel("Fichiers détectés en temps réel")
-        log_title.setStyleSheet(
-            f"color: {_BEVEL_LIGHT}; font-size: 13px; font-weight: 800;"
-            f"font-family: {_FONT}; background: transparent;"
-        )
-        hdr_l.addWidget(log_title)
-        hdr_l.addStretch()
-        log_col.addWidget(log_hdr)
+        log_hdr = QHBoxLayout()
+        log_hdr.setContentsMargins(18, 14, 18, 10)
+        log_hdr.addWidget(section_title("Fichiers trouvés"))
+        log_hdr.addStretch()
+        log_hdr.addWidget(muted(f"Les {self._MAX_LOG_ROWS} derniers s'affichent ici"))
+        log_col.addLayout(log_hdr)
 
         self._log_table = QTableWidget()
         self._log_table.setColumnCount(5)
@@ -360,7 +257,7 @@ class ScanScreen(QWidget):
         )
         self._log_table.verticalHeader().hide()
         self._log_table.setShowGrid(False)
-        self._log_table.setAlternatingRowColors(True)
+        self._log_table.setAlternatingRowColors(False)
         self._log_table.setWordWrap(False)
         self._log_table.setTextElideMode(Qt.TextElideMode.ElideRight)
         self._log_table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
@@ -368,90 +265,69 @@ class ScanScreen(QWidget):
         self._log_table.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._log_table.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self._log_table.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerItem)
+        self._log_table.setIconSize(QSize(18, 18))
         self._log_table.setStyleSheet(
             "QTableWidget {"
-            "  background-color: #FFFFFF;"
-            "  alternate-background-color: #F7F9FC;"
-            "  border: none;"
-            "  color: #111827;"
-            f"  font-family: {_FONT};"
-            "  font-size: 12px;"
-            "  outline: none;"
+            f"  background-color: {SURFACE}; border: none;"
+            f"  border-top: 1px solid {LINE};"
+            "  border-bottom-left-radius: 8px; border-bottom-right-radius: 8px;"
             "}"
             "QTableWidget::item {"
-            "  border: none;"
-            "  padding: 5px 10px;"
-            "}"
-            "QHeaderView::section {"
-            "  background-color: #EEF2F7;"
-            "  color: #243043;"
-            "  border: none;"
-            "  border-right: 1px solid #D0D5DD;"
-            "  border-bottom: 1px solid #C4CAD4;"
-            "  padding: 8px 10px;"
-            f"  font-family: {_FONT};"
-            "  font-size: 12px;"
-            "  font-weight: 800;"
+            f"  border: none; border-bottom: 1px solid {HOVER}; padding: 0 10px;"
             "}"
         )
-        header = self._log_table.horizontalHeader()
-        header.setStretchLastSection(False)
-        header.setMinimumSectionSize(70)
-        header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
-        self._log_table.verticalHeader().setDefaultSectionSize(38)
+        header_view = self._log_table.horizontalHeader()
+        header_view.setStretchLastSection(False)
+        header_view.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        header_view.setMinimumSectionSize(64)
+        header_view.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
+        self._log_table.setColumnWidth(0, 64)
+        header_view.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        header_view.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        header_view.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        header_view.setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
+        self._log_table.setColumnWidth(4, 110)
+        self._log_table.verticalHeader().setDefaultSectionSize(36)
         self._table_empty_lbl = QLabel(
-            "Les fichiers détectés apparaîtront ici pendant le scan.",
+            "Les fichiers trouvés apparaîtront ici pendant l'analyse.",
             self._log_table.viewport(),
         )
         self._table_empty_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._table_empty_lbl.setStyleSheet(
-            "background-color: #FFFFFF;"
-            "color: #667085;"
-            f"font-family: {_FONT};"
-            "font-size: 12px;"
-            "font-weight: 700;"
+            f"background-color: {SURFACE}; color: {MUTED}; font-size: 13px;"
         )
         self._update_table_empty_state()
         QTimer.singleShot(0, self._update_table_empty_state)
         log_col.addWidget(self._log_table, stretch=1)
 
-        outer.addWidget(log_frame, stretch=1)
+        body.addWidget(log_card, stretch=1)
 
     # ── API publique ──────────────────────────────────────────────────────────
 
     @staticmethod
     def _metric_style(*, strong: bool = False, warn: bool = False) -> str:
-        color = _WARN if warn else (_ACCENT if strong else _SUB)
-        weight = "800" if strong else "600"
-        bg = _SOFT_WARN if warn else (_SOFT_BLUE if strong else "#FFFFFF")
+        if warn:
+            color, bg = WARN, WARN_BG
+        elif strong:
+            color, bg = ACCENT, ACCENT_SOFT
+        else:
+            color, bg = SUB, HOVER
+        weight = "600" if strong or warn else "500"
         return (
-            f"color: {color};"
-            f"background-color: {bg};"
-            f"border: 1px solid {_LINE};"
-            "border-radius: 4px;"
-            "padding: 6px 10px;"
+            f"color: {color}; background-color: {bg};"
+            "border-radius: 6px; padding: 5px 10px;"
             f"font-size: 12px; font-weight: {weight};"
-            f"font-family: {_FONT};"
         )
 
     @staticmethod
     def _category_style(*, active: bool) -> str:
-        color = _ACCENT if active else _MUTED
-        bg = _SOFT_BLUE if active else "#FFFFFF"
-        border = "#BFD2EA" if active else _LINE
-        weight = "800" if active else "600"
+        color = ACCENT if active else MUTED
+        bg = ACCENT_SOFT if active else SURFACE
+        border = ACCENT_SOFT2 if active else LINE
         return (
-            f"color: {color};"
-            f"background-color: {bg};"
-            f"border: 1px solid {border};"
-            "border-radius: 4px;"
-            "padding: 5px 9px;"
-            f"font-size: 12px; font-weight: {weight};"
-            f"font-family: {_FONT};"
+            f"color: {color}; background-color: {bg};"
+            f"border: 1px solid {border}; border-radius: 6px;"
+            "padding: 5px 10px; font-size: 12px; font-weight: 500;"
         )
 
     def resizeEvent(self, event):
@@ -490,7 +366,7 @@ class ScanScreen(QWidget):
         self._prog_bar.set_paused(False)
         self._pct_lbl.setText("0%")
 
-        self._status_lbl.setText("Initialisation...")
+        self._status_lbl.setText("Initialisation…")
         self._counter_lbl.setText("0 fichier détecté")
         self._eta_lbl.setText("")
         self._speed_lbl.setText("")
@@ -502,13 +378,14 @@ class ScanScreen(QWidget):
         self._cancel_btn.setEnabled(True)
         self._pause_btn.setEnabled(True)
         self._pause_btn.setText("Pause")
+        self._pause_btn.setIcon(QIcon(glyph("pause", TEXT, 16)))
 
         mode = disk.get("scan_mode", "deep")
         mode_lbl = "Scan rapide" if mode == "quick" else "Scan complet"
-        self._title.setText(f"{mode_lbl} en cours...")
+        self._title.setText(f"{mode_lbl} en cours…")
         dev  = disk.get("device", "")
         size = disk.get("size_gb", 0)
-        self._disk_lbl.setText(f"{dev}  |  {size} Go  |  {mode_lbl}")
+        self._disk_lbl.setText(f"{self._disk.get('name') or dev}  ·  {size} Go  ·  {mode_lbl}")
 
         if self._worker:
             self._detach_worker(self._worker)
@@ -592,7 +469,7 @@ class ScanScreen(QWidget):
         txt_low = text.lower()
         if "illisible" in txt_low or "sector" in txt_low or "bad" in txt_low:
             self._bad_sectors += 1
-            self._bad_lbl.setText(f"Secteurs: {self._bad_sectors} illisible(s)")
+            self._bad_lbl.setText(f"{self._bad_sectors} zone(s) illisible(s)")
             self._bad_lbl.show()
         if text in (t("scan.quick_unavailable"), t("scan.quick_few_results")):
             device = self._disk.get("device", "?")
@@ -604,12 +481,7 @@ class ScanScreen(QWidget):
     def _on_batch(self, batch: list):
         self._found_count += len(batch)
         for info in batch:
-            ftype = info.get("type", "").upper()
-            cat = "Autres"
-            for c, types in _CAT_MAP.items():
-                if ftype in types:
-                    cat = c
-                    break
+            cat = _category_of(info.get("type", "").upper())
             self._cat_counts[cat] = self._cat_counts.get(cat, 0) + 1
         self._pending_rows.extend(batch)
         if not self._flush_timer.isActive():
@@ -643,8 +515,7 @@ class ScanScreen(QWidget):
                     f"{size_kb / 1024:.1f} Mo" if size_kb >= 1024
                     else f"{size_kb} Ko" if size_kb else "-"
                 )
-                icon = _ICONS.get(ext, "FIL")
-                self._append_log_row(icon, name, ext, size_str, integrity)
+                self._append_log_row(name, ext, size_str, integrity)
             excess = self._log_table.rowCount() - self._MAX_LOG_ROWS
             if excess > 0:
                 self._log_table.model().removeRows(0, excess)
@@ -656,7 +527,6 @@ class ScanScreen(QWidget):
 
     def _append_log_row(
         self,
-        icon: str,
         name: str,
         ext: str,
         size_str: str,
@@ -666,23 +536,12 @@ class ScanScreen(QWidget):
         self._log_table.insertRow(row)
         self._log_table.setRowHeight(row, 38)
 
-        badge = QLabel(icon)
-        badge.setFixedSize(46, 22)
-        badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        badge.setToolTip(ext)
-        badge.setStyleSheet(
-            f"color: {_ACCENT}; background-color: {_SOFT_BLUE};"
-            "font-size: 10px; font-weight: 800;"
-            f"font-family: {_FONT};"
-            "border: 1px solid #BFD2EA;"
-            "border-radius: 4px; padding: 2px 6px;"
-        )
-        badge_wrap = QWidget()
-        badge_lay = QHBoxLayout(badge_wrap)
-        badge_lay.setContentsMargins(6, 4, 6, 4)
-        badge_lay.setSpacing(0)
-        badge_lay.addWidget(badge)
-        self._log_table.setCellWidget(row, 0, badge_wrap)
+        kind = _category_of(ext)
+        type_item = QTableWidgetItem()
+        type_item.setIcon(QIcon(glyph(_CAT_GLYPH[kind], SUB, 18)))
+        type_item.setToolTip(f"{kind} · {ext}" if ext else kind)
+        type_item.setFlags(type_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+        self._log_table.setItem(row, 0, type_item)
 
         name_item = self._table_item(name, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
         name_item.setToolTip(name)
@@ -703,27 +562,25 @@ class ScanScreen(QWidget):
             status_text,
             Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
         )
-        status_item.setForeground(QBrush(QColor(status_color)))
+        # The badge below shows the status; the item keeps the text for
+        # sorting and accessibility but draws nothing.
+        status_item.setForeground(QBrush(QColor(0, 0, 0, 0)))
         status_item.setToolTip(f"Intégrité estimée : {integrity}%")
         self._log_table.setItem(row, 4, status_item)
 
         status_badge = QLabel(status_text)
-        status_badge.setFixedSize(68, 22)
+        status_badge.setFixedSize(74, 22)
         status_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
         status_badge.setToolTip(f"Intégrité estimée : {integrity}%")
         status_badge.setStyleSheet(
-            f"color: {status_color};"
-            f"background-color: {status_bg};"
-            "border: 1px solid rgba(0, 0, 0, 0.10);"
-            "border-radius: 4px;"
-            "font-size: 11px; font-weight: 800;"
-            f"font-family: {_FONT};"
+            f"color: {status_color}; background-color: {status_bg};"
+            "border-radius: 4px; font-size: 11px; font-weight: 600;"
         )
         status_wrap = QWidget()
         status_lay = QHBoxLayout(status_wrap)
-        status_lay.setContentsMargins(4, 4, 10, 4)
-        status_lay.addStretch()
+        status_lay.setContentsMargins(10, 6, 10, 6)
         status_lay.addWidget(status_badge)
+        status_lay.addStretch()
         self._log_table.setCellWidget(row, 4, status_wrap)
         self._update_table_empty_state()
 
@@ -738,12 +595,12 @@ class ScanScreen(QWidget):
     def _status_for_integrity(integrity: int) -> tuple[str, str, str]:
         # Same scale as the results screen (_integrity_label).
         if integrity >= 90:
-            return "Excellent", _OK, _OK_BG
+            return "Excellent", OK, OK_BG
         if integrity >= 75:
-            return "Bon", _OK, _OK_BG
+            return "Bon", OK, OK_BG
         if integrity >= 60:
-            return "Partiel", _ACCENT, _SOFT_BLUE
-        return "Fragile", _WARN, _SOFT_WARN
+            return "Partiel", ACCENT, ACCENT_SOFT
+        return "Fragile", WARN, WARN_BG
 
     def _on_finished(self, files: list):
         self._flush_found()
@@ -775,11 +632,13 @@ class ScanScreen(QWidget):
             self._worker.resume()
             self._prog_bar.set_paused(False)
             self._pause_btn.setText("Pause")
+            self._pause_btn.setIcon(QIcon(glyph("pause", TEXT, 16)))
             self._elapsed_timer.start()
         else:
             self._worker.pause()
             self._prog_bar.set_paused(True)
             self._pause_btn.setText("Reprendre")
+            self._pause_btn.setIcon(QIcon(glyph("play", TEXT, 16)))
             self._elapsed_timer.stop()
 
     def _on_switch_to_deep(self):
@@ -823,10 +682,10 @@ class ScanScreen(QWidget):
         elapsed = int(time.monotonic() - self._start_time)
         self._elapsed_lbl.show()
         if elapsed < 60:
-            self._elapsed_lbl.setText(f"Durée: {elapsed}s")
+            self._elapsed_lbl.setText(f"Durée : {elapsed} s")
         else:
             m, s = divmod(elapsed, 60)
-            self._elapsed_lbl.setText(f"Durée: {m}m{s:02d}s")
+            self._elapsed_lbl.setText(f"Durée : {m} min {s:02d} s")
 
     def _update_eta(self, pct: int):
         now = time.monotonic()
@@ -836,7 +695,7 @@ class ScanScreen(QWidget):
             self._speed_buf.popleft()
 
         if pct >= 100:
-            self._eta_lbl.setText("Finalisation...")
+            self._eta_lbl.setText("Finalisation…")
             return
         if len(self._speed_buf) < 3 or pct <= 0:
             return
@@ -854,14 +713,14 @@ class ScanScreen(QWidget):
             if eta_s < 86400:
                 self._eta_lbl.setText(self._fmt_eta(eta_s))
         self._speed_lbl.show()
-        self._speed_lbl.setText(f"{speed:.1f}%/s")
+        self._speed_lbl.setText(f"{speed:.1f} % / s")
 
     @staticmethod
     def _fmt_eta(seconds: int) -> str:
         if seconds < 60:
-            return f"Reste: {seconds}s"
+            return f"Environ {seconds} s restantes"
         if seconds < 3600:
             m, s = divmod(seconds, 60)
-            return f"Reste: {m}min{s:02d}s"
+            return f"Environ {m} min {s:02d} s restantes"
         h, rem = divmod(seconds, 3600)
-        return f"Reste: {h}h{rem // 60:02d}min"
+        return f"Environ {h} h {rem // 60:02d} min restantes"

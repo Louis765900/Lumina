@@ -38,17 +38,8 @@ from app.core.repair.mp4_repair import (
     diagnose_mp4,
     repair_mp4,
 )
-from app.ui.palette import (
-    BEVEL_LIGHT,
-    BEVEL_SHADOW,
-    ERR,
-    OK,
-    SUB,
-    TEXT,
-    WIN98_NAVY,
-    WIN98_SILVER,
-    WIN98_WHITE,
-)
+from app.ui.palette import ERR, LINE, OK, SUB, SURFACE2, TEXT
+from app.ui.widgets import Card, icon_tile
 
 _log = logging.getLogger("lumina.recovery")
 
@@ -102,74 +93,100 @@ class _RepairWorker(QThread):
 
 
 class RepairDialog(QDialog):
-    """Win98-styled dialog: pick a file → diagnose → repair."""
+    """Pick a file → diagnose → repair."""
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Lumina — Reparation de fichiers")
-        self.setMinimumSize(560, 460)
-        self.setStyleSheet(
-            f"QDialog {{ background-color: {WIN98_SILVER}; }} "
-            f"QLabel  {{ color: {TEXT}; font-family: 'Work Sans', Arial; }}"
-        )
+        self.setWindowTitle("Lumina — Réparation de fichiers")
+        self.setMinimumSize(600, 500)
 
         self._input_path: str | None = None
         self._kind: str | None = None
         self._worker: _RepairWorker | None = None
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(14, 12, 14, 12)
-        root.setSpacing(10)
+        root.setContentsMargins(24, 20, 24, 18)
+        root.setSpacing(14)
 
         # ── Header ─────────────────────────────────────────────────────────
-        title = QLabel("Reparation de fichiers JPEG / MP4")
-        title.setStyleSheet(
-            f"font-size: 13px; font-weight: 700; color: {TEXT}; background: transparent;"
-        )
-        root.addWidget(title)
-
+        head = QHBoxLayout()
+        head.setSpacing(14)
+        head.addWidget(icon_tile("tools", 44), alignment=Qt.AlignmentFlag.AlignTop)
+        head_col = QVBoxLayout()
+        head_col.setSpacing(4)
+        title = QLabel("Réparer une photo ou une vidéo")
+        title.setStyleSheet(f"color: {TEXT}; font-size: 18px; font-weight: 600;")
+        head_col.addWidget(title)
         intro = QLabel(
-            "Choisissez un fichier image ou video corrompu. Lumina detecte "
-            "les marqueurs SOI/EOI manquants (JPEG) ou les atomes moov/mdat "
-            "mal places (MP4/MOV) et tente de reconstruire un fichier "
-            "lisible."
+            "Choisissez une photo JPEG ou une vidéo MP4 / MOV qui ne s'ouvre plus. "
+            "Lumina cherche ce qui manque ou ce qui est mal rangé dans le fichier "
+            "et en enregistre une copie réparée. L'original n'est jamais modifié."
         )
         intro.setWordWrap(True)
-        intro.setStyleSheet(f"color: {SUB}; font-size: 11px; background: transparent;")
-        root.addWidget(intro)
+        intro.setStyleSheet(f"color: {SUB}; font-size: 12px;")
+        head_col.addWidget(intro)
+        head.addLayout(head_col, 1)
+        root.addLayout(head)
 
         # ── File picker row ─────────────────────────────────────────────────
-        picker_row = QHBoxLayout()
-        picker_row.setSpacing(8)
+        picker = Card(name="RepairPicker")
+        picker_row = QHBoxLayout(picker)
+        picker_row.setContentsMargins(14, 10, 12, 10)
+        picker_row.setSpacing(10)
+        picker_row.addWidget(icon_tile("file", 32))
 
-        self._file_lbl = QLabel("Aucun fichier selectionne.")
-        self._file_lbl.setStyleSheet(
-            f"background-color: {WIN98_WHITE}; color: {TEXT}; "
-            f"border: 1px solid {BEVEL_SHADOW}; padding: 4px 6px; "
-            "font-size: 11px;"
-        )
+        self._file_lbl = QLabel("Aucun fichier sélectionné.")
+        self._file_lbl.setStyleSheet(f"color: {TEXT}; font-size: 13px;")
         picker_row.addWidget(self._file_lbl, stretch=1)
 
-        self._pick_btn = QPushButton("Parcourir…")
-        self._pick_btn.setFixedSize(96, 26)
-        self._pick_btn.setCursor(Qt.CursorShape.ArrowCursor)
+        self._pick_btn = QPushButton("Choisir un fichier…")
+        self._pick_btn.setAutoDefault(False)
         self._pick_btn.clicked.connect(self._on_pick_file)
         picker_row.addWidget(self._pick_btn)
+        root.addWidget(picker)
 
-        root.addLayout(picker_row)
+        # ── Issues report ───────────────────────────────────────────────────
+        report_title = QLabel("Analyse")
+        report_title.setStyleSheet(f"color: {TEXT}; font-size: 14px; font-weight: 600;")
+        root.addWidget(report_title)
+        self._report = QTextEdit()
+        self._report.setReadOnly(True)
+        self._report.setStyleSheet(
+            "QTextEdit {"
+            f"  background-color: {SURFACE2}; color: {TEXT};"
+            f"  border: 1px solid {LINE}; border-radius: 8px; padding: 8px;"
+            "  font-family: 'Cascadia Mono', 'Consolas', 'Menlo', 'DejaVu Sans Mono', monospace;"
+            "  font-size: 12px;"
+            "}"
+        )
+        self._report.setPlaceholderText(
+            "Le résultat de l'analyse s'affichera ici."
+        )
+        root.addWidget(self._report, stretch=1)
+
+        # ── Progress bar (shown during repair) ──────────────────────────────
+        self._progress = QProgressBar()
+        self._progress.setRange(0, 0)  # indeterminate
+        self._progress.setFixedHeight(6)
+        self._progress.setTextVisible(False)
+        self._progress.setVisible(False)
+        root.addWidget(self._progress)
 
         # ── Diagnose / Repair buttons ───────────────────────────────────────
         action_row = QHBoxLayout()
         action_row.setSpacing(8)
 
         self._diag_btn = QPushButton("Analyser")
-        self._diag_btn.setFixedSize(110, 26)
+        self._diag_btn.setMinimumWidth(110)
+        self._diag_btn.setAutoDefault(False)
         self._diag_btn.setEnabled(False)
         self._diag_btn.clicked.connect(self._on_diagnose)
         action_row.addWidget(self._diag_btn)
 
-        self._repair_btn = QPushButton("Reparer…")
-        self._repair_btn.setFixedSize(110, 26)
+        self._repair_btn = QPushButton("Réparer…")
+        self._repair_btn.setProperty("primary", True)
+        self._repair_btn.setMinimumWidth(110)
+        self._repair_btn.setAutoDefault(False)
         self._repair_btn.setEnabled(False)
         self._repair_btn.clicked.connect(self._on_repair)
         action_row.addWidget(self._repair_btn)
@@ -177,38 +194,11 @@ class RepairDialog(QDialog):
         action_row.addStretch()
 
         self._close_btn = QPushButton("Fermer")
-        self._close_btn.setFixedSize(96, 26)
+        self._close_btn.setMinimumWidth(96)
+        self._close_btn.setAutoDefault(False)
         self._close_btn.clicked.connect(self.accept)
         action_row.addWidget(self._close_btn)
-
         root.addLayout(action_row)
-
-        # ── Issues report ───────────────────────────────────────────────────
-        self._report = QTextEdit()
-        self._report.setReadOnly(True)
-        self._report.setStyleSheet(
-            f"background-color: {WIN98_WHITE}; color: {TEXT}; "
-            f"border-top: 1px solid {BEVEL_SHADOW}; "
-            f"border-left: 1px solid {BEVEL_SHADOW}; "
-            f"border-bottom: 1px solid {BEVEL_LIGHT}; "
-            f"border-right: 1px solid {BEVEL_LIGHT}; "
-            "font-family: 'Consolas', monospace; font-size: 11px; padding: 6px;"
-        )
-        self._report.setPlaceholderText(
-            "Le rapport d'analyse s'affichera ici apres avoir clique sur Analyser."
-        )
-        root.addWidget(self._report, stretch=1)
-
-        # ── Progress bar (shown during repair) ──────────────────────────────
-        self._progress = QProgressBar()
-        self._progress.setRange(0, 0)  # indeterminate
-        self._progress.setVisible(False)
-        self._progress.setStyleSheet(
-            f"QProgressBar {{ background-color: {WIN98_WHITE}; "
-            f"border: 1px solid {BEVEL_SHADOW}; height: 16px; }} "
-            f"QProgressBar::chunk {{ background-color: {WIN98_NAVY}; }}"
-        )
-        root.addWidget(self._progress)
 
     # ────────────────────────────────────────────────────────────────────────
     # File picker
@@ -216,14 +206,14 @@ class RepairDialog(QDialog):
 
     def _on_pick_file(self) -> None:
         filt = (
-            "Fichiers reparables (*.jpg *.jpeg *.jpe *.jfif *.mp4 *.m4v *.mov);;"
+            "Fichiers réparables (*.jpg *.jpeg *.jpe *.jfif *.mp4 *.m4v *.mov);;"
             "Images JPEG (*.jpg *.jpeg *.jpe *.jfif);;"
-            "Videos MP4/MOV (*.mp4 *.m4v *.mov);;"
+            "Vidéos MP4/MOV (*.mp4 *.m4v *.mov);;"
             "Tous les fichiers (*)"
         )
         path, _selected = QFileDialog.getOpenFileName(
             self,
-            "Choisir un fichier a reparer",
+            "Choisir un fichier à réparer",
             "",
             filt,
         )
@@ -233,8 +223,8 @@ class RepairDialog(QDialog):
         if kind is None:
             QMessageBox.warning(
                 self,
-                "Type non supporte",
-                "Lumina ne peut reparer que les fichiers JPEG, MP4 et MOV.",
+                "Type non pris en charge",
+                "Lumina ne peut réparer que les fichiers JPEG, MP4 et MOV.",
             )
             return
         self._input_path = path
@@ -243,7 +233,7 @@ class RepairDialog(QDialog):
         self._diag_btn.setEnabled(True)
         self._repair_btn.setEnabled(False)
         self._report.clear()
-        self._report.setPlaceholderText(f"Pret a analyser le fichier {kind.upper()}.")
+        self._report.setPlaceholderText(f"Prêt à analyser le fichier {kind.upper()}.")
 
     # ────────────────────────────────────────────────────────────────────────
     # Diagnose
@@ -283,7 +273,7 @@ class RepairDialog(QDialog):
         filt = "Image JPEG (*.jpg *.jpeg)" if self._kind == "jpeg" else "Video MP4 (*.mp4 *.mov)"
         out_path, _selected = QFileDialog.getSaveFileName(
             self,
-            "Enregistrer le fichier repare sous",
+            "Enregistrer le fichier réparé sous",
             default_out,
             filt,
         )
@@ -301,8 +291,8 @@ class RepairDialog(QDialog):
         self._render_report(report, mode="repaired")
         QMessageBox.information(
             self,
-            "Reparation terminee",
-            "Le fichier a ete reconstruit. Verifiez le resultat dans une "
+            "Réparation terminée",
+            "Le fichier a été reconstruit. Vérifiez le résultat dans une "
             "visionneuse avant de remplacer l'original.",
         )
 
@@ -310,8 +300,8 @@ class RepairDialog(QDialog):
         self._set_busy(False)
         QMessageBox.critical(
             self,
-            "Reparation echouee",
-            f"La reparation n'a pas pu aboutir :\n{msg}",
+            "Réparation échouée",
+            f"La réparation n'a pas pu aboutir :\n{msg}",
         )
 
     # ────────────────────────────────────────────────────────────────────────
@@ -330,29 +320,29 @@ class RepairDialog(QDialog):
         if mode == "diagnosis":
             lines.append("─── Analyse ──────────────────────")
         else:
-            lines.append("─── Reparation effectuee ─────────")
+            lines.append("─── Réparation effectuée ─────────")
 
         original = getattr(report, "original_size", 0)
         repaired = getattr(report, "repaired_size", 0)
         lines.append(f"Taille originale : {original:,} octets")
-        lines.append(f"Taille apres     : {repaired:,} octets")
+        lines.append(f"Taille après     : {repaired:,} octets")
 
         issues: list[str] = list(getattr(report, "issues_found", []) or [])
         if not issues:
             lines.append("")
             lines.append(
-                f"<span style='color:{OK}'>Aucun probleme detecte. Le fichier semble valide.</span>"
+                f"<span style='color:{OK}'>Aucun problème détecté. Le fichier semble valide.</span>"
             )
         else:
             lines.append("")
-            lines.append(f"Problemes detectes : {len(issues)}")
+            lines.append(f"Problèmes détectés : {len(issues)}")
             for n, issue in enumerate(issues, 1):
                 lines.append(f"  {n}. {issue}")
 
         if mode == "repaired":
             ok = bool(getattr(report, "repaired", False))
             colour = OK if ok else ERR
-            verdict = "Reparation reussie" if ok else "Reparation impossible"
+            verdict = "Réparation réussie" if ok else "Réparation impossible"
             lines.append("")
             lines.append(f"<span style='color:{colour}'>{verdict}</span>")
 
