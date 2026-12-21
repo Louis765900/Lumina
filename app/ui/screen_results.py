@@ -840,6 +840,12 @@ class ResultsScreen(QWidget):
 
         self._all_files: list[dict]      = []
         self._thumbs:    list[FileThumb]  = []
+        # Selection by file (id of its dict), kept across pages, filters and
+        # searches: "Tout sélectionner" can then take thousands of files that
+        # are not on screen.
+        self._selected_ids: set[int]     = set()
+        self._visible_files: list[dict]  = []
+        self._bulk_selecting = False
         self._active_filter  = "Tous"
         self._search_text    = ""
         self._sort_key       = "integrity"
@@ -1042,6 +1048,7 @@ class ResultsScreen(QWidget):
 
     def load_results(self, files: list[dict]):
         self._all_files = files
+        self._selected_ids = set()
         self._displayed_count = 0
         self._hide_system = False
         self._sys_toggle.setChecked(False)
@@ -1236,6 +1243,7 @@ class ResultsScreen(QWidget):
                 w.deleteLater()
 
         visible = self._filtered_files()
+        self._visible_files = visible
 
         if not visible:
             if not self._all_files:
@@ -1247,7 +1255,7 @@ class ResultsScreen(QWidget):
                 self._empty_lbl.setText("Aucun fichier ne correspond à ce filtre ou à cette recherche.")
             self._empty_lbl.show()
             self._load_more_btn.hide()
-            self._recover_btn.setEnabled(False)
+            self._on_selection_changed(False)
             return
 
         self._empty_lbl.hide()
@@ -1264,7 +1272,11 @@ class ResultsScreen(QWidget):
         self._last_grid_cols = cols
         for i, info in enumerate(to_display):
             thumb = FileThumb(info)
-            thumb.selection_changed.connect(self._on_selection_changed)
+            if id(info) in self._selected_ids:
+                thumb.set_selected(True)
+            thumb.selection_changed.connect(
+                lambda checked, f=info: self._on_thumb_toggled(f, checked)
+            )
             thumb.detail_requested.connect(self._on_detail_requested)
             self._thumbs.append(thumb)
             self._grid.addWidget(thumb, i // cols, i % cols)
@@ -1345,26 +1357,46 @@ class ResultsScreen(QWidget):
 
     # ── Sélection ─────────────────────────────────────────────────────────────
 
+    def _on_thumb_toggled(self, info: dict, checked: bool) -> None:
+        if checked:
+            self._selected_ids.add(id(info))
+        else:
+            self._selected_ids.discard(id(info))
+        if not self._bulk_selecting:
+            self._on_selection_changed(False)
+
+    def _selected_files(self) -> list[dict]:
+        return [f for f in self._all_files if id(f) in self._selected_ids]
+
     def _on_selection_changed(self, _):
-        n_sel = sum(1 for t in self._thumbs if t.is_selected())
+        n_sel = len(self._selected_ids)
         self._recover_btn.setEnabled(n_sel > 0)
         if n_sel > 0:
             self._recover_btn.setText(f"⬇  Récupérer ({n_sel})")
         else:
             self._recover_btn.setText("⬇  Récupérer")
 
-        # Texte du bouton sélection
-        n_vis = len(self._thumbs)
-        if n_sel == n_vis and n_vis > 0:
+        # Texte du bouton sélection : il agit sur tous les fichiers du filtre,
+        # pas seulement sur ceux affichés.
+        n_vis = len(self._visible_files)
+        if n_vis and all(id(f) in self._selected_ids for f in self._visible_files):
             self._sel_all_btn.setText("Tout désélectionner")
         else:
-            self._sel_all_btn.setText("Tout sélectionner")
+            self._sel_all_btn.setText(f"Tout sélectionner ({n_vis})" if n_vis else "Tout sélectionner")
 
     def _select_all(self):
-        n_sel = sum(1 for t in self._thumbs if t.is_selected())
-        select = n_sel < len(self._thumbs)
-        for t in self._thumbs:
-            t.set_selected(select)
+        ids = [id(f) for f in self._visible_files]
+        select = not all(i in self._selected_ids for i in ids)
+        if select:
+            self._selected_ids.update(ids)
+        else:
+            self._selected_ids.difference_update(ids)
+        self._bulk_selecting = True
+        try:
+            for t in self._thumbs:
+                t.set_selected(select)
+        finally:
+            self._bulk_selecting = False
         self._on_selection_changed(False)
 
     # ── Export rapport ────────────────────────────────────────────────────────
@@ -1676,7 +1708,7 @@ class ResultsScreen(QWidget):
     # ── Extraction ────────────────────────────────────────────────────────────
 
     def _on_recover(self):
-        selected = [t.info for t in self._thumbs if t.is_selected()]
+        selected = self._selected_files()
         if not selected:
             return
         dest = QFileDialog.getExistingDirectory(
@@ -1782,7 +1814,12 @@ class ResultsScreen(QWidget):
                 if f.get("partial") or f.get("truncated")
             ]
             if partial_names:
-                names_txt = "\n".join(f"  - {n}" for n in partial_names)
+                # A big recovery can hold thousands: a dialog that tall would
+                # hide its own OK button.
+                shown = partial_names[:15]
+                names_txt = "\n".join(f"  - {n}" for n in shown)
+                if len(partial_names) > len(shown):
+                    names_txt += f"\n  … et {len(partial_names) - len(shown)} autre(s)"
                 QMessageBox.warning(
                     self,
                     "Fichiers récupérés partiellement",

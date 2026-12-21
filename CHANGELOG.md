@@ -23,6 +23,12 @@ numéros de version suivent [Semantic Versioning](https://semver.org/lang/fr/).
 
 ### Corrigé
 
+- Résultats : « Tout sélectionner » prend tous les fichiers du filtre ou de
+  la recherche (par exemple les 9 000 photos d'un disque), pas seulement les
+  500 affichés. La sélection reste quand on charge la suite ou qu'on change
+  de filtre, et « Récupérer » extrait tout ce qui est coché. La liste des
+  fichiers partiels en fin de récupération est raccourcie.
+
 - « Analyser cette image » s'active dès qu'on choisit une image déjà copiée,
   sans devoir relancer une copie ni rebrancher le disque. Les cases à cocher
   montrent enfin quand elles sont cochées (carré plein).

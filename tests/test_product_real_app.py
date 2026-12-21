@@ -580,3 +580,53 @@ def test_scan_screen_absorbs_a_flood_of_batches_quickly():
     assert screen._log_table.rowCount() == ScanScreen._MAX_LOG_ROWS
     assert screen._log_table.item(ScanScreen._MAX_LOG_ROWS - 1, 1).text() == "f1999_49.jpg"
     assert "100000" in screen._counter_lbl.text()
+
+
+def test_select_all_takes_every_filtered_file_not_only_the_first_page(qapp, tmp_path, monkeypatch):
+    """A rescue holds thousands of photos: "Tout sélectionner" must take all
+    of them, keep them across pages and filters, and "Récupérer" must
+    extract them all."""
+    import app.ui.screen_results as screen_results
+
+    monkeypatch.setattr(screen_results, "_HISTORY_PATH", str(tmp_path / "history.json"))
+    screen = screen_results.ResultsScreen()
+    files = [
+        {"name": f"recovered_jpg_{i:04d}.jpg", "type": "JPG", "offset": i * 4096,
+         "size_kb": 4, "device": str(tmp_path / "none.img"), "integrity": 90}
+        for i in range(1200)
+    ] + [
+        {"name": f"doc_{i}.pdf", "type": "PDF", "offset": 10**8 + i * 4096,
+         "size_kb": 4, "device": str(tmp_path / "none.img"), "integrity": 90}
+        for i in range(30)
+    ]
+    screen.load_results(files)
+    screen._search.setText("jpg")
+    assert len(screen._thumbs) == screen._PAGE_SIZE
+    assert screen._sel_all_btn.text() == "Tout sélectionner (1200)"
+
+    screen._select_all()
+    assert "1200" in screen._recover_btn.text()
+    assert all(t.is_selected() for t in screen._thumbs)
+
+    screen._load_more()                       # next page: still selected
+    assert all(t.is_selected() for t in screen._thumbs)
+    screen._thumbs[0].set_selected(False)     # one unticked by hand
+    assert "1199" in screen._recover_btn.text()
+
+    screen._search.setText("")                # PDFs shown, photos stay selected
+    assert "1199" in screen._recover_btn.text()
+
+    got: list[list[dict]] = []
+    monkeypatch.setattr(screen_results.QFileDialog, "getExistingDirectory",
+                        lambda *a, **k: str(tmp_path / "out"))
+    monkeypatch.setattr(screen, "_start_extraction", lambda sel, dest: got.append(sel))
+    screen._on_recover()
+    assert len(got[0]) == 1199
+    assert {f["type"] for f in got[0]} == {"JPG"}
+
+    screen._search.setText("jpg")
+    screen._select_all()                      # completes the selection
+    assert screen._sel_all_btn.text() == "Tout désélectionner"
+    screen._select_all()
+    assert not screen._selected_ids
+    screen.close()
