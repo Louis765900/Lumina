@@ -23,6 +23,10 @@ numéros de version suivent [Semantic Versioning](https://semver.org/lang/fr/).
 
 ### Corrigé
 
+- « Analyser cette image » s'active dès qu'on choisit une image déjà copiée,
+  sans devoir relancer une copie ni rebrancher le disque. Les cases à cocher
+  montrent enfin quand elles sont cochées (carré plein).
+
 - La fenêtre ne se fige plus (« Lumina ne répond pas ») à la fin d'une
   analyse qui trouve des milliers de fichiers : la liste en direct est mise à
   jour quelques fois par seconde au lieu de l'être pour chaque paquet.

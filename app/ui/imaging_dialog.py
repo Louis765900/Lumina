@@ -9,6 +9,7 @@ failing disk is read only once.
 
 from __future__ import annotations
 
+import json
 import logging
 import threading
 import time
@@ -355,6 +356,9 @@ class ImagingDialog(QDialog):
         self._scan_btn = QPushButton("Analyser cette image")
         self._scan_btn.setEnabled(False)
         self._scan_btn.clicked.connect(self._on_scan_image)
+        # An image copied earlier (another day, another Lumina) can be
+        # analysed as soon as it is chosen, without copying anything.
+        self._dst_edit.textChanged.connect(self._refresh_scan_btn)
         self._close_btn = QPushButton("Fermer")
         self._close_btn.clicked.connect(self.close)
         btns.addWidget(self._start_btn)
@@ -691,9 +695,8 @@ class ImagingDialog(QDialog):
     def _on_worker_exit(self) -> None:
         self._set_running(False)
         self._stop_btn.setText("Arrêter")
-        path = getattr(self, "_image_path", None)
-        self._scan_btn.setEnabled(bool(path and Path(path).exists()))
         self._worker = None
+        self._refresh_scan_btn()
         if self._close_when_stopped:
             self.accept()
 
@@ -703,12 +706,32 @@ class ImagingDialog(QDialog):
             self._stop_btn.setEnabled(False)
             self._stop_btn.setText("Arrêt en cours…")
 
-    def _on_scan_image(self) -> None:
-        path = Path(getattr(self, "_image_path", ""))
-        if not path.is_file():
-            return
+    def _chosen_image(self) -> Path | None:
+        text = self._dst_edit.text().strip()
+        if text and Path(text).is_file():
+            return Path(text)
+        path = getattr(self, "_image_path", None)
+        return Path(path) if path and Path(path).is_file() else None
+
+    def _refresh_scan_btn(self, *_args) -> None:
+        running = self._worker is not None and self._worker.isRunning()
+        self._scan_btn.setEnabled(not running and self._chosen_image() is not None)
+
+    def _image_incomplete(self, path: Path) -> bool:
         result = self._last_result
-        if result is not None and not result.completed:
+        if result is not None and Path(result.image_path) == path:
+            return not result.completed
+        try:
+            payload = json.loads(default_map_path(path).read_text(encoding="utf-8"))
+            return any(str(item[2]) in (NON_TRIED, NON_TRIMMED) for item in payload["ranges"])
+        except (OSError, ValueError, KeyError, TypeError, IndexError):
+            return False  # no map: an image made by another tool
+
+    def _on_scan_image(self) -> None:
+        path = self._chosen_image()
+        if path is None:
+            return
+        if self._image_incomplete(path):
             ans = QMessageBox.question(
                 self, "Image incomplète",
                 "L'image n'est pas terminée : seuls les fichiers de la partie déjà copiée "

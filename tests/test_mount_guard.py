@@ -180,3 +180,36 @@ def test_media_first_is_on_by_default_and_shown_in_progress(dialog):
     assert "photos et vidéos" in dlg._phase_lbl.text()
     assert "1234 fichiers" in dlg._stats.text()
     assert "reste" not in dlg._stats.text()
+
+
+def test_existing_image_can_be_analysed_without_copying(dialog, tmp_path, monkeypatch):
+    import json as _json
+
+    _mod, dlg, _ = dialog
+    assert not dlg._scan_btn.isEnabled()
+    img = tmp_path / "maxtor.img"
+    img.write_bytes(bytes(4096))
+    (tmp_path / "maxtor.img.map.json").write_text(
+        _json.dumps({"size": 4096, "ranges": [[0, 2048, "+"], [2048, 2048, "*"]]}),
+        encoding="utf-8",
+    )
+    dlg._dst_edit.setText(str(img))
+    assert dlg._scan_btn.isEnabled()
+    assert dlg._image_incomplete(img)
+
+    asked = []
+    monkeypatch.setattr(
+        _mod.QMessageBox, "question",
+        lambda *a, **k: (asked.append(a[2]), _mod.QMessageBox.StandardButton.Yes)[1],
+    )
+    dlg._on_scan_image()
+    assert asked and "pas terminée" in asked[0]
+    assert dlg.scan_request["device"] == str(img)
+    assert dlg.scan_request["kind"] == "image"
+    assert dlg.scan_request["size_bytes"] == 4096
+
+
+def test_missing_image_keeps_analyse_disabled(dialog, tmp_path):
+    _mod, dlg, _ = dialog
+    dlg._dst_edit.setText(str(tmp_path / "nope.img"))
+    assert not dlg._scan_btn.isEnabled()

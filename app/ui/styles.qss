@@ -125,7 +125,8 @@ QCheckBox::indicator {
 }
 
 QCheckBox::indicator:checked {
-    background-color: #FFFFFF;
+    /* No check-mark image is shipped: a filled square shows the state. */
+    background-color: #000080;
 }
 
 QCheckBox::indicator:disabled {
