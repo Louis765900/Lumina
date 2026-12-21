@@ -310,6 +310,8 @@ A dying disk blocks `GetVolumeInformationW`, `Get-Partition` and the whole Stora
 
 The imaging dialog's "Protéger le disque" button (`app/core/mount_guard.py`) runs `mountvol X: /D` on the old disk's letters and `mountvol /N`, so Windows stops mounting and re-reading the disk during the copy. `mountvol /E` is run when the dialog ends (`done()`/`closeEvent`) and at startup when the marker `automount_disabled.flag` is left in the settings folder.
 
+`DiskImager(priority_files=True)` (the dialog's "Copier d'abord les photos et les vidéos", on by default) adds a `files` pass before `copy`: `detect_fs()` runs on an `_ImageView` (parts already in the image are read from it, the rest from the disk once and recorded in the map), then the photo/video spans are copied, filled and split, then documents. `read_aligned()` in `fs_parser.py` accepts any object with `read_at()` for this. The view never raises into a parser (parsers swallow exceptions): past its read/error budget, after a stop or a stall it returns zeros, and a stall is re-raised after the walk.
+
 ### `DiskDetector` returns logical drives (letters), not PhysicalDrive paths
 When passing a device to `FileCarver` or `_ExtractionWorker`, the code converts `"C:"` → `"\\.\C:"` using `_to_raw_device()` (in scan_worker.py) or an inline equivalent. Always check for this conversion before raw reads.
 

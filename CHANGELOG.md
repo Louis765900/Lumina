@@ -13,6 +13,13 @@ numéros de version suivent [Semantic Versioning](https://semver.org/lang/fr/).
   seul pendant la copie, pour que l'Explorateur ne le bloque plus et ne le
   fatigue plus. Tout est rétabli à la fermeture de la fenêtre (ou au
   lancement suivant après un plantage).
+- « Copier d'abord les photos et les vidéos » (coché par défaut) dans « Créer
+  une image disque » : Lumina lit la liste des fichiers du disque (FAT, NTFS…),
+  copie les photos et les vidéos, puis les documents, et seulement ensuite le
+  reste du disque. Sur un disque qui peut lâcher, l'essentiel est sauvé en
+  premier ; rien n'est lu deux fois et une copie arrêtée reprend où elle en
+  était. En ligne de commande : `lumina image --photos-first`.
+- Le journal de la copie note la durée de chaque erreur de lecture.
 
 ### Corrigé
 

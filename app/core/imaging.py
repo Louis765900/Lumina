@@ -16,6 +16,12 @@ Strategy (same idea as GNU ddrescue):
    single bad sector costs 512 bytes instead of a whole block.
 4. ``retry`` — bad sectors are re-read ``retries`` more times.
 
+With ``priority_files=True`` a ``files`` pass runs first: the filesystem of
+the disk is read (through the image when that part is already copied), and
+the photos and videos are copied, completed and split before anything else,
+then the documents. On a disk that may not last, the files that matter are
+saved first; the usual passes then copy the rest.
+
 Progress is persisted in a JSON *map file* next to the image, so an
 interrupted run (stop button, unplugged adapter, crash) resumes where it
 left off without re-reading what was already rescued.
@@ -37,10 +43,10 @@ import queue
 import shutil
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Protocol
+from typing import Protocol, cast
 
 from app.core.platform import device_size
 
@@ -60,6 +66,106 @@ DEFAULT_RETRIES = 1
 DEFAULT_SLOW_READ_S = 2.0  # a successful read slower than this = weak area
 DEFAULT_READ_TIMEOUT_S = 60.0  # no answer at all for this long = device stalled
 _MIN_SKIP = 64 * 1024
+# Files pass: how much the filesystem walk may read from the disk itself, and
+# how many read errors it may meet, before the walk gives up (a damaged
+# directory can point anywhere).
+_PLAN_READ_BUDGET = 512 * 1024 * 1024
+_PLAN_ERROR_BUDGET = 200
+_MERGE_GAP = 256 * 1024  # file pieces closer than this are copied in one go
+
+# Photos and videos (copied first), then documents and music.
+MEDIA_TYPES = frozenset(
+    [
+        "JPG",
+        "JPEG",
+        "JPE",
+        "JFIF",
+        "PNG",
+        "GIF",
+        "BMP",
+        "TIF",
+        "TIFF",
+        "HEIC",
+        "HEIF",
+        "WEBP",
+        "PSD",
+        "CRW",
+        "CR2",
+        "CR3",
+        "NEF",
+        "NRW",
+        "ORF",
+        "RAF",
+        "RW2",
+        "PEF",
+        "ARW",
+        "SR2",
+        "SRF",
+        "DNG",
+        "X3F",
+        "KDC",
+        "DCR",
+        "MRW",
+        "AVI",
+        "MOV",
+        "QT",
+        "MP4",
+        "M4V",
+        "MPG",
+        "MPEG",
+        "MPE",
+        "M1V",
+        "M2V",
+        "VOB",
+        "MTS",
+        "M2TS",
+        "TS",
+        "MOD",
+        "TOD",
+        "3GP",
+        "3G2",
+        "WMV",
+        "ASF",
+        "FLV",
+        "MKV",
+        "WEBM",
+        "DIVX",
+        "XVID",
+        "RM",
+        "RMVB",
+    ]
+)
+DOCUMENT_TYPES = frozenset(
+    [
+        "DOC",
+        "DOCX",
+        "DOT",
+        "RTF",
+        "ODT",
+        "WPS",
+        "WPD",
+        "XLS",
+        "XLSX",
+        "ODS",
+        "PPT",
+        "PPTX",
+        "PPS",
+        "ODP",
+        "PDF",
+        "PUB",
+        "PST",
+        "MDB",
+        "ACCDB",
+        "MP3",
+        "WMA",
+        "M4A",
+        "OGG",
+        "FLAC",
+        "AAC",
+        "WAV",
+        "MID",
+    ]
+)
 _MAP_SAVE_INTERVAL_S = 2.0
 _PROGRESS_INTERVAL_S = 0.25
 
@@ -148,6 +254,23 @@ class RangeMap:
 
     def total(self, status: str) -> int:
         return sum(e - s for s, e, st in self._ranges if st == status)
+
+    def segments(self, start: int, end: int) -> list[tuple[int, int, str]]:
+        """The ranges overlapping ``[start, end)``, clipped to it."""
+        start = max(0, start)
+        end = min(self.size, end)
+        if end <= start:
+            return []
+        out: list[tuple[int, int, str]] = []
+        i = max(0, bisect.bisect_right(self._starts, start) - 1)
+        while i < len(self._ranges):
+            s, e, st = self._ranges[i]
+            if s >= end:
+                break
+            if e > start:
+                out.append((max(s, start), min(e, end), st))
+            i += 1
+        return out
 
     def status_at(self, offset: int) -> str:
         i = bisect.bisect_right(self._starts, offset) - 1
@@ -263,6 +386,168 @@ class _TimedReader:
             self._requests.put(None)
 
 
+class _ImageView:
+    """
+    The source as the filesystem parsers see it during the files pass.
+
+    Parts already in the image are read from the image. Other parts are read
+    from the disk once, written to the image and marked in the map, so
+    nothing read here is ever read again. A block that fails is re-read
+    sector by sector right away (directories and allocation tables are worth
+    it); sectors that stay unreadable come back as zeros.
+
+    Never raises to the parser (parsers swallow errors and would keep
+    reading): past its budget, after a stop or once the disk stalled, it
+    returns zeros and the walk ends by itself.
+    """
+
+    def __init__(
+        self,
+        imager: DiskImager,
+        reader: _TimedReader,
+        out_fd: int,
+        progress_cb: _ProgressCb,
+        stop: _StopFlag,
+        read_budget: int = _PLAN_READ_BUDGET,
+        error_budget: int = _PLAN_ERROR_BUDGET,
+    ) -> None:
+        assert imager._map is not None
+        self._imager = imager
+        self._map = imager._map
+        self._reader = reader
+        self._out_fd = out_fd
+        self._progress_cb = progress_cb
+        self._stop = stop
+        self.size = self._map.size
+        self.read_budget = read_budget
+        self.error_budget = error_budget
+        self.device_bytes = 0
+        self.errors = 0
+        self.stalled: DeviceStalledError | None = None
+        self.exhausted = False
+
+    def _closed(self) -> bool:
+        if self.stalled is not None or self.exhausted:
+            return True
+        if self._stop():
+            return True
+        if self.device_bytes >= self.read_budget or self.errors >= self.error_budget:
+            _log.warning(
+                "files: filesystem walk stopped (read %d B from the disk, %d errors).",
+                self.device_bytes,
+                self.errors,
+            )
+            self.exhausted = True
+            return True
+        return False
+
+    def read_at(self, offset: int, length: int) -> bytes:
+        end = min(self.size, offset + length)
+        if offset < 0 or offset >= end:
+            return b""
+        for a, b, st in self._map.segments(offset, end):
+            if st in (FINISHED, BAD) or self._closed():
+                continue
+            if st == NON_TRIED:
+                self._fetch(a, b)
+            else:  # NON_TRIMMED: tried in a large block before
+                self._split(a, b)
+        return self._read_image(offset, end - offset)
+
+    def _fetch(self, start: int, end: int) -> None:
+        imager = self._imager
+        pos = start
+        while pos < end and not self._closed():
+            length = min(imager.block_size, end - pos)
+            imager._position = pos
+            t0 = imager._clock()
+            try:
+                data = self._reader.read_at(pos, length)
+            except DeviceStalledError as exc:
+                self.stalled = exc
+                return
+            except OSError as exc:
+                imager._read_errors += 1
+                self.errors += 1
+                self._map.set(pos, length, NON_TRIMMED)
+                _log.warning(
+                    "files: read error @%d (%d B) after %.1fs: %s",
+                    pos,
+                    length,
+                    imager._clock() - t0,
+                    exc,
+                )
+                self._split(pos, pos + length)
+            else:
+                imager._write(self._out_fd, pos, data)
+                self._map.set(pos, length, FINISHED)
+            self.device_bytes += length
+            pos += length
+            imager._tick(self._progress_cb)
+
+    def _split(self, start: int, end: int) -> None:
+        imager = self._imager
+        pos = start
+        while pos < end and not self._closed():
+            length = min(imager.sector_size, end - pos)
+            before = imager._read_errors
+            try:
+                imager._read_sector(self._reader, self._out_fd, pos, length)
+            except DeviceStalledError as exc:
+                self.stalled = exc
+                return
+            self.errors += imager._read_errors - before
+            self.device_bytes += length
+            pos += length
+            imager._tick(self._progress_cb)
+
+    def _read_image(self, offset: int, length: int) -> bytes:
+        os.lseek(self._out_fd, offset, os.SEEK_SET)
+        parts: list[bytes] = []
+        got = 0
+        while got < length:
+            chunk = os.read(self._out_fd, length - got)
+            if not chunk:
+                break
+            parts.append(chunk)
+            got += len(chunk)
+        data = b"".join(parts)
+        return data + bytes(length - len(data))
+
+    def close(self) -> None:
+        pass
+
+
+def _file_spans(info: dict, size: int, sector: int) -> list[tuple[int, int]]:
+    """Sector-aligned ``(start, end)`` byte spans of a file found on the disk."""
+    runs = info.get("data_runs") or []
+    if not runs and info.get("offset") is not None:
+        n = int(info.get("size_bytes") or int(info.get("size_kb") or 0) * 1024)
+        runs = [(int(info["offset"]), n)]
+    spans: list[tuple[int, int]] = []
+    for start, length in runs:
+        start, length = int(start), int(length)
+        if length <= 0 or start < 0 or start >= size:
+            continue
+        a = start - start % sector
+        b = min(size, -(-(start + length) // sector) * sector)
+        if b > a:
+            spans.append((a, b))
+    return spans
+
+
+def _merge_spans(spans: list[tuple[int, int]], gap: int) -> list[tuple[int, int]]:
+    """Sort spans and join those closer than `gap` bytes."""
+    out: list[tuple[int, int]] = []
+    for a, b in sorted(spans):
+        if out and a <= out[-1][1] + gap:
+            if b > out[-1][1]:
+                out[-1] = (out[-1][0], b)
+        else:
+            out.append((a, b))
+    return out
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 #  Progress / result
 # ─────────────────────────────────────────────────────────────────────────────
@@ -280,6 +565,11 @@ class ImagingProgress:
     read_errors: int
     rate_bps: float
     elapsed_s: float
+    # Files pass: photos and videos found on the disk, and how much of them is
+    # already in the image (0 when the pass is off or found nothing).
+    media_files: int = 0
+    media_bytes: int = 0
+    media_saved: int = 0
 
     @property
     def percent(self) -> float:
@@ -354,7 +644,7 @@ def check_destination(
     upper = src.upper().rstrip("\\")
     for prefix in ("\\\\.\\", "\\\\?\\"):
         if upper.startswith(prefix):
-            upper = upper[len(prefix):]
+            upper = upper[len(prefix) :]
     if len(upper) == 2 and upper[1] == ":":
         blocked.add(upper)
     if dest_drive and dest_drive in blocked:
@@ -401,6 +691,7 @@ class DiskImager:
         slow_read_s: float = DEFAULT_SLOW_READ_S,
         read_timeout_s: float = DEFAULT_READ_TIMEOUT_S,
         resume: bool = True,
+        priority_files: bool = False,
         reader: ImageSource | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
@@ -415,6 +706,7 @@ class DiskImager:
         self.slow_read_s = slow_read_s
         self.read_timeout_s = read_timeout_s
         self.resume = resume
+        self.priority_files = priority_files
         self._reader_override = reader
         self._clock = clock
 
@@ -426,6 +718,10 @@ class DiskImager:
         self._rescued_at_start = 0
         self._last_progress = 0.0
         self._last_save = 0.0
+        self._media_targets: list[tuple[int, int]] = []
+        self._media_files = 0
+        self._media_bytes = 0
+        self._media_saved_cache = (0.0, 0)
 
     # ── Public API ────────────────────────────────────────────────────────
 
@@ -465,11 +761,17 @@ class DiskImager:
         stopped = False
         _log.info(
             "imaging_start source=%s image=%s size=%d resume_rescued=%d",
-            self.source, self.image_path, size, self._rescued_at_start,
+            self.source,
+            self.image_path,
+            size,
+            self._rescued_at_start,
         )
 
         try:
-            for phase in ("copy", "fill", "split", "retry"):
+            phases: tuple[str, ...] = ("copy", "fill", "split", "retry")
+            if self.priority_files:
+                phases = ("files", *phases)
+            for phase in phases:
                 self._phase = phase
                 getattr(self, f"_pass_{phase}")(reader, out_fd, progress_cb, stop)
                 if stop():
@@ -491,19 +793,178 @@ class DiskImager:
         result = self._result(stopped)
         _log.info(
             "imaging_end completed=%s stopped=%s rescued=%d bad=%d errors=%d elapsed=%.1fs",
-            result.completed, result.stopped, result.rescued, result.bad,
-            result.read_errors, result.elapsed_s,
+            result.completed,
+            result.stopped,
+            result.rescued,
+            result.bad,
+            result.read_errors,
+            result.elapsed_s,
         )
         return result
 
     # ── Passes ────────────────────────────────────────────────────────────
 
+    def _pass_files(
+        self,
+        reader: _TimedReader,
+        out_fd: int,
+        progress_cb: _ProgressCb,
+        stop: _StopFlag,
+    ) -> None:
+        """Copy the photos and videos first, then the documents (see module doc)."""
+        assert self._map is not None
+        self._phase = "files_scan"
+        self._emit(progress_cb, force=True)
+        media, documents = self._plan_files(reader, out_fd, progress_cb, stop)
+        if stop() or not (media or documents):
+            return
+        self._phase = "files"
+        self._emit(progress_cb, force=True)
+        for spans in (media, documents):
+            if not spans:
+                continue
+            self._copy_spans(self._spans_with(spans, NON_TRIED), reader, out_fd, progress_cb, stop)
+            if stop():
+                return
+            self._fill_spans(self._spans_with(spans, NON_TRIED), reader, out_fd, progress_cb, stop)
+            if stop():
+                return
+            if spans is media:
+                # A photo with a hole is lost: find the readable sectors of
+                # the photos now rather than after the whole disk.
+                self._split_spans(
+                    self._spans_with(spans, NON_TRIMMED),
+                    reader,
+                    out_fd,
+                    progress_cb,
+                    stop,
+                )
+                if stop():
+                    return
+        _log.info("files: photos, videos and documents copied first.")
+        self._emit(progress_cb, force=True)
+
+    def _plan_files(
+        self,
+        reader: _TimedReader,
+        out_fd: int,
+        progress_cb: _ProgressCb,
+        stop: _StopFlag,
+    ) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
+        """Walk the filesystem(s) of the disk: spans of the media and document files."""
+        from app.core.fs_parser import detect_fs
+
+        assert self._map is not None
+        size = self._map.size
+        view = _ImageView(self, reader, out_fd, progress_cb, stop)
+        media: list[tuple[int, int]] = []
+        documents: list[tuple[int, int]] = []
+        counts = [0, 0]
+
+        def _found(info: dict) -> None:
+            ftype = str(info.get("type") or "").upper().lstrip(".")
+            if ftype in MEDIA_TYPES:
+                target, k = media, 0
+            elif ftype in DOCUMENT_TYPES:
+                target, k = documents, 1
+            else:
+                return
+            if info.get("deleted") and int(info.get("integrity") or 0) < 50:
+                return  # overwritten: those clusters belong to another file now
+            spans = _file_spans(info, size, self.sector_size)
+            if not spans:
+                return
+            target.extend(spans)
+            counts[k] += 1
+
+        parser = None
+        try:
+            # The parsers read through read_aligned(), which accepts the view.
+            parser = detect_fs(self.source, cast(int, view))
+            if parser is not None:
+                parser.enumerate_files(lambda: view._closed(), lambda _p: None, _found)
+        except Exception as exc:  # a parser bug must never stop the copy
+            _log.warning("files: filesystem walk failed: %s", exc)
+        if view.stalled is not None:
+            raise view.stalled
+        if stop():
+            return [], []
+        if parser is None:
+            _log.info("files: no filesystem recognised, plain copy.")
+            return [], []
+
+        exact = _merge_spans(media, 0)
+        media_spans = _merge_spans(exact, _MERGE_GAP)
+        doc_spans = _merge_spans(documents, _MERGE_GAP)
+        self._media_targets = exact
+        self._media_files = counts[0]
+        self._media_bytes = sum(b - a for a, b in exact)
+        self._media_saved_cache = (0.0, 0)
+        _log.info(
+            "files: %s — %d photos/videos (%d B, %d spans), %d documents (%d spans); "
+            "walk read %d B from the disk with %d errors.",
+            parser.name,
+            counts[0],
+            self._media_bytes,
+            len(media_spans),
+            counts[1],
+            len(doc_spans),
+            view.device_bytes,
+            view.errors,
+        )
+        return media_spans, doc_spans
+
+    def _spans_with(
+        self,
+        spans: list[tuple[int, int]],
+        status: str,
+    ) -> Iterator[tuple[int, int]]:
+        """Parts of `spans` that have `status`, looked up as the copy reaches them."""
+        assert self._map is not None
+        for start, end in spans:
+            for a, b, st in self._map.segments(start, end):
+                if st == status:
+                    yield a, b
+
+    def _media_saved(self, fresh: bool = False) -> int:
+        """Bytes of the photos and videos already in the image (recounted every second)."""
+        if not self._media_targets or self._map is None:
+            return 0
+        now = self._clock()
+        stamp, value = self._media_saved_cache
+        if not fresh and stamp and now - stamp < 1.0:
+            return value
+        value = sum(
+            b - a
+            for start, end in self._media_targets
+            for a, b, st in self._map.segments(start, end)
+            if st == FINISHED
+        )
+        self._media_saved_cache = (now, value)
+        return value
+
     def _pass_copy(
-        self, reader: _TimedReader, out_fd: int, progress_cb: _ProgressCb, stop: _StopFlag,
+        self,
+        reader: _TimedReader,
+        out_fd: int,
+        progress_cb: _ProgressCb,
+        stop: _StopFlag,
     ) -> None:
         assert self._map is not None
+        self._copy_spans(self._map.iter_status(NON_TRIED), reader, out_fd, progress_cb, stop)
+
+    def _copy_spans(
+        self,
+        spans: Iterable[tuple[int, int]],
+        reader: _TimedReader,
+        out_fd: int,
+        progress_cb: _ProgressCb,
+        stop: _StopFlag,
+    ) -> None:
+        """Forward copy of `spans` in large blocks, jumping ahead after errors."""
+        assert self._map is not None
         skip = 0
-        for start, end in self._map.iter_status(NON_TRIED):
+        for start, end in spans:
             pos = start
             while pos < end:
                 if stop():
@@ -518,7 +979,14 @@ class DiskImager:
                 except OSError as exc:
                     self._read_errors += 1
                     self._map.set(pos, length, NON_TRIMMED)
-                    _log.warning("copy: read error @%d (%d B): %s", pos, length, exc)
+                    _log.warning(
+                        "%s: read error @%d (%d B) after %.1fs: %s",
+                        self._phase,
+                        pos,
+                        length,
+                        self._clock() - t0,
+                        exc,
+                    )
                     skip = max(_MIN_SKIP, skip * 2) if skip else _MIN_SKIP
                     skip = min(skip, self._max_skip())
                     pos += length + self._align(skip)
@@ -527,7 +995,12 @@ class DiskImager:
                     self._map.set(pos, length, FINISHED)
                     pos += length
                     if self._clock() - t0 > self.slow_read_s:
-                        _log.info("copy: slow read @%d, skipping ahead", pos - length)
+                        _log.info(
+                            "%s: slow read @%d (%.1fs), skipping ahead",
+                            self._phase,
+                            pos - length,
+                            self._clock() - t0,
+                        )
                         skip = max(_MIN_SKIP, skip * 2) if skip else _MIN_SKIP
                         skip = min(skip, self._max_skip())
                         pos += self._align(skip)
@@ -536,16 +1009,33 @@ class DiskImager:
                 self._tick(progress_cb)
 
     def _pass_fill(
-        self, reader: _TimedReader, out_fd: int, progress_cb: _ProgressCb, stop: _StopFlag,
+        self,
+        reader: _TimedReader,
+        out_fd: int,
+        progress_cb: _ProgressCb,
+        stop: _StopFlag,
     ) -> None:
         assert self._map is not None
-        for start, end in self._map.iter_status(NON_TRIED):
+        self._fill_spans(self._map.iter_status(NON_TRIED), reader, out_fd, progress_cb, stop)
+
+    def _fill_spans(
+        self,
+        spans: Iterable[tuple[int, int]],
+        reader: _TimedReader,
+        out_fd: int,
+        progress_cb: _ProgressCb,
+        stop: _StopFlag,
+    ) -> None:
+        """Forward copy of `spans`, no jumps."""
+        assert self._map is not None
+        for start, end in spans:
             pos = start
             while pos < end:
                 if stop():
                     return
                 length = min(self.block_size, end - pos)
                 self._position = pos
+                t0 = self._clock()
                 try:
                     data = reader.read_at(pos, length)
                 except DeviceStalledError:
@@ -553,7 +1043,14 @@ class DiskImager:
                 except OSError as exc:
                     self._read_errors += 1
                     self._map.set(pos, length, NON_TRIMMED)
-                    _log.warning("fill: read error @%d (%d B): %s", pos, length, exc)
+                    _log.warning(
+                        "%s: read error @%d (%d B) after %.1fs: %s",
+                        self._phase,
+                        pos,
+                        length,
+                        self._clock() - t0,
+                        exc,
+                    )
                 else:
                     self._write(out_fd, pos, data)
                     self._map.set(pos, length, FINISHED)
@@ -561,10 +1058,26 @@ class DiskImager:
                 self._tick(progress_cb)
 
     def _pass_split(
-        self, reader: _TimedReader, out_fd: int, progress_cb: _ProgressCb, stop: _StopFlag,
+        self,
+        reader: _TimedReader,
+        out_fd: int,
+        progress_cb: _ProgressCb,
+        stop: _StopFlag,
     ) -> None:
         assert self._map is not None
-        for start, end in self._map.iter_status(NON_TRIMMED):
+        self._split_spans(self._map.iter_status(NON_TRIMMED), reader, out_fd, progress_cb, stop)
+
+    def _split_spans(
+        self,
+        spans: Iterable[tuple[int, int]],
+        reader: _TimedReader,
+        out_fd: int,
+        progress_cb: _ProgressCb,
+        stop: _StopFlag,
+    ) -> None:
+        """Sector-by-sector read of `spans`."""
+        assert self._map is not None
+        for start, end in spans:
             pos = start
             while pos < end:
                 if stop():
@@ -575,7 +1088,11 @@ class DiskImager:
                 self._tick(progress_cb)
 
     def _pass_retry(
-        self, reader: _TimedReader, out_fd: int, progress_cb: _ProgressCb, stop: _StopFlag,
+        self,
+        reader: _TimedReader,
+        out_fd: int,
+        progress_cb: _ProgressCb,
+        stop: _StopFlag,
     ) -> None:
         assert self._map is not None
         for attempt in range(1, self.retries + 1):
@@ -596,13 +1113,21 @@ class DiskImager:
     def _read_sector(self, reader: _TimedReader, out_fd: int, pos: int, length: int) -> None:
         assert self._map is not None
         self._position = pos
+        t0 = self._clock()
         try:
             data = reader.read_at(pos, length)
         except DeviceStalledError:
             raise
-        except OSError:
+        except OSError as exc:
             self._read_errors += 1
             self._map.set(pos, length, BAD)
+            _log.info(
+                "%s: bad sector @%d after %.1fs: %s",
+                self._phase,
+                pos,
+                self._clock() - t0,
+                exc,
+            )
         else:
             self._write(out_fd, pos, data)
             self._map.set(pos, length, FINISHED)
@@ -699,9 +1224,9 @@ class DiskImager:
         if not force and now - self._last_progress < _PROGRESS_INTERVAL_S:
             return
         self._last_progress = now
-        progress_cb(self.snapshot())
+        progress_cb(self.snapshot(fresh=force))
 
-    def snapshot(self) -> ImagingProgress:
+    def snapshot(self, *, fresh: bool = False) -> ImagingProgress:
         assert self._map is not None
         elapsed = max(0.0, self._clock() - self._started)
         rescued = self._map.total(FINISHED)
@@ -717,6 +1242,9 @@ class DiskImager:
             read_errors=self._read_errors,
             rate_bps=rate,
             elapsed_s=elapsed,
+            media_files=self._media_files,
+            media_bytes=self._media_bytes,
+            media_saved=self._media_saved(fresh),
         )
 
     def _result(self, stopped: bool) -> ImagingResult:

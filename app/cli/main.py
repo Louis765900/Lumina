@@ -108,6 +108,7 @@ def cmd_image(args: argparse.Namespace) -> int:
         retries=args.retries,
         read_timeout_s=args.timeout,
         resume=not args.no_resume,
+        priority_files=args.photos_first,
     )
 
     def on_progress(p: ImagingProgress) -> None:
@@ -528,6 +529,8 @@ def build_parser() -> argparse.ArgumentParser:
                      help="Give up when the disk does not answer for this long")
     pim.add_argument("--no-resume", action="store_true",
                      help="Start over even if a map file exists")
+    pim.add_argument("--photos-first", action="store_true",
+                     help="Copy the photos, videos and documents found on the disk first")
     pim.add_argument("--quiet", "-q", action="store_true")
 
     # modules

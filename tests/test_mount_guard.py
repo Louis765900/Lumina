@@ -166,3 +166,17 @@ def test_unresponsive_volume_cannot_be_imaged(dialog, monkeypatch):
     dlg._on_start()
     assert warned and "disque physique" in warned[0]
     assert dlg._worker is None
+
+
+def test_media_first_is_on_by_default_and_shown_in_progress(dialog):
+    mod, dlg, _ = dialog
+    assert dlg._media_first.isChecked()
+    p = mod.ImagingProgress(
+        phase="files", position=0, size=20 * 2**30, rescued=2**30, bad=0,
+        non_tried=19 * 2**30, non_trimmed=0, read_errors=3, rate_bps=1e6, elapsed_s=60,
+        media_files=1234, media_bytes=3 * 2**30, media_saved=2**30,
+    )
+    dlg._on_progress(p, [])
+    assert "photos et vidéos" in dlg._phase_lbl.text()
+    assert "1234 fichiers" in dlg._stats.text()
+    assert "reste" not in dlg._stats.text()

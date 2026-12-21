@@ -17,6 +17,7 @@ from pathlib import Path
 from PyQt6.QtCore import QRectF, Qt, QThread, pyqtSignal
 from PyQt6.QtGui import QColor, QPainter
 from PyQt6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDialog,
     QFileDialog,
@@ -71,6 +72,8 @@ _STATUS_COLORS = {
 }
 
 _PHASE_LABELS = {
+    "files_scan": "0/4 — Recherche des photos et vidéos sur le disque",
+    "files": "0/4 — Copie des photos et vidéos en premier",
     "copy": "1/4 — Copie rapide",
     "fill": "2/4 — Zones sautées",
     "split": "3/4 — Secteur par secteur",
@@ -274,6 +277,15 @@ class ImagingDialog(QDialog):
         self._retries.setValue(1)
         self._retries.setToolTip("Nombre de nouvelles lectures des secteurs illisibles à la fin.")
         form.addRow("Relectures des secteurs illisibles :", self._retries)
+
+        self._media_first = QCheckBox("Copier d'abord les photos et les vidéos (recommandé)")
+        self._media_first.setChecked(True)
+        self._media_first.setToolTip(
+            "Lumina lit la liste des fichiers du disque, copie les photos et les vidéos, "
+            "puis les documents, et seulement ensuite le reste du disque. "
+            "Si le disque lâche en cours de route, l'essentiel est déjà sauvé."
+        )
+        form.addRow("", self._media_first)
         root.addLayout(form)
 
         self._src_info = QLabel("")
@@ -591,6 +603,7 @@ class ImagingDialog(QDialog):
             sector_size=int(d.get("bytes_per_sector") or 512) if d.get("kind") == "physical" else 512,
             retries=self._retries.value(),
             resume=resume,
+            priority_files=self._media_first.isChecked(),
         )
         self._worker = _ImagingWorker(imager)
         self._worker.progress.connect(self._on_progress)
@@ -602,14 +615,17 @@ class ImagingDialog(QDialog):
         self._source_disk = d
         self._set_running(True)
         self._phase_lbl.setText("Démarrage…")
-        _log.info("imaging_ui_start source=%s image=%s resume=%s", source, dest_path, resume)
+        _log.info(
+            "imaging_ui_start source=%s image=%s resume=%s media_first=%s",
+            source, dest_path, resume, self._media_first.isChecked(),
+        )
         self._worker.start()
 
     def _set_running(self, running: bool) -> None:
         self._start_btn.setEnabled(not running)
         self._stop_btn.setEnabled(running)
         for w in (self._src_combo, self._refresh_btn, self._dst_edit, self._browse_btn,
-                  self._retries):
+                  self._retries, self._media_first):
             w.setEnabled(not running)
         if running:
             self._scan_btn.setEnabled(False)
@@ -629,6 +645,11 @@ class ImagingDialog(QDialog):
             f"Temps écoulé : {_fmt_duration(p.elapsed_s)}"
             + (f"   ·   reste ≈ {_fmt_duration(eta)}" if eta else ""),
         ]
+        if p.media_files:
+            lines.append(
+                f"Photos/vidéos: {p.media_files} fichiers, "
+                f"{_fmt_bytes(p.media_saved)} / {_fmt_bytes(p.media_bytes)} déjà sauvés"
+            )
         self._stats.setText("\n".join(lines))
 
     def _on_finished(self, result: ImagingResult) -> None:

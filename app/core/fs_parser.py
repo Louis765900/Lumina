@@ -35,11 +35,19 @@ def read_aligned(fd: int, offset: int, size: int) -> bytes:
     """
     Read *size* bytes at *offset*, widened to whole sectors and trimmed back.
     A short result means the source ended.
+
+    *fd* is normally a file descriptor. An object with a
+    ``read_at(offset, length) -> bytes`` method is accepted too: the disk
+    imager passes one to find the files of a disk it is copying.
     """
     if size <= 0 or offset < 0:
         return b""
     aligned = offset - (offset % _SECTOR)
     length = -(-(offset + size - aligned) // _SECTOR) * _SECTOR
+    if not isinstance(fd, int):
+        # A source object (the imager's view of a disk being copied).
+        skip = offset - aligned
+        return bytes(fd.read_at(aligned, length))[skip : skip + size]
     os.lseek(fd, aligned, os.SEEK_SET)
     parts: list[bytes] = []
     got = 0
