@@ -7,8 +7,17 @@ looks native on Windows, macOS and Linux. Inside: a navigation column on the
 left, the screens in a QStackedWidget, a thin status bar at the bottom.
 """
 
-from PyQt6.QtCore import QEasingCurve, QPropertyAnimation, QRectF, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QAction, QColor, QPainter
+from PyQt6.QtCore import (
+    QEasingCurve,
+    QPoint,
+    QPropertyAnimation,
+    QRect,
+    QRectF,
+    Qt,
+    QTimer,
+    pyqtSignal,
+)
+from PyQt6.QtGui import QAction, QColor, QKeySequence, QPainter, QShortcut
 from PyQt6.QtWidgets import (
     QApplication,
     QDialog,
@@ -18,6 +27,7 @@ from PyQt6.QtWidgets import (
     QLabel,
     QMainWindow,
     QMenu,
+    QMessageBox,
     QPushButton,
     QSizePolicy,
     QStackedWidget,
@@ -150,6 +160,7 @@ class NavItem(QWidget):
 
 class Sidebar(QWidget):
     nav_requested = pyqtSignal(int)
+    tour_requested = pyqtSignal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -206,6 +217,12 @@ class Sidebar(QWidget):
 
         root.addStretch()
 
+        self.tour_item = NavItem("help", "Visite guidée", -1)
+        self.tour_item.setToolTip("Revoir la visite de Lumina avec Lumi (F1)")
+        self.tour_item.clicked.connect(lambda _idx: self.tour_requested.emit())
+        root.addWidget(self.tour_item)
+        root.addSpacing(8)
+
         ver = QLabel(DISPLAY_VERSION)
         ver.setContentsMargins(12, 0, 0, 0)
         ver.setStyleSheet(f"color: {MUTED}; font-size: 11px;")
@@ -225,6 +242,9 @@ class Sidebar(QWidget):
             f"color: {MUTED}; font-size: 11px; font-weight: 600; letter-spacing: 0.6px;"
         )
         return lbl
+
+    def item(self, idx: int) -> NavItem | None:
+        return next((i for i in self._items if i._idx == idx), None)
 
     def set_active(self, idx: int):
         active = IDX_HOME if idx in (IDX_SCAN, IDX_RESULTS) else idx
@@ -384,6 +404,7 @@ class MainWindow(QMainWindow):
 
         self._sidebar = Sidebar()
         self._sidebar.nav_requested.connect(self._on_nav)
+        self._sidebar.tour_requested.connect(lambda: self.start_tour(resume=False))
         body.addWidget(self._sidebar)
 
         self._stack = QStackedWidget()
@@ -433,8 +454,67 @@ class MainWindow(QMainWindow):
         self._scan.scan_cancelled.connect(self.show_home)
         self._results.new_scan_requested.connect(self.show_home)
 
+        self._tour = None
+        QShortcut(QKeySequence(Qt.Key.Key_F1), self, lambda: self.start_tour(resume=False))
+
         self.show_home()
         self._init_tray()
+
+    # ── Visite guidée (Lumi) ──────────────────────────────────────────────────
+
+    def start_tour(self, resume: bool = True, settings_path=None) -> bool:
+        """Open Lumi's guided tour; ``resume`` restarts at the saved step."""
+        from app.ui.tutorial import TourOverlay, tour_state
+
+        if self._tour is not None:
+            return False
+        if self._scan.is_scanning():
+            QMessageBox.information(
+                self,
+                "Visite guidée",
+                "La visite guidée sera disponible à la fin de l'analyse en cours.",
+            )
+            return False
+        step = tour_state(settings_path)[1] if resume else 0
+        self._tour = TourOverlay(self, settings_path=settings_path, start=step)
+        self._tour.start()
+        return True
+
+    def maybe_start_tour(self, settings_path=None) -> bool:
+        """At start-up: open the tour unless it was finished or skipped."""
+        from app.ui.tutorial import should_autostart
+
+        if should_autostart(settings_path):
+            return self.start_tour(resume=True, settings_path=settings_path)
+        return False
+
+    def tour_closed(self) -> None:
+        self._tour = None
+
+    # Used by the tour to find what it explains.
+    def sidebar_item(self, idx: int) -> QWidget | None:
+        return self._sidebar.item(idx)
+
+    def sidebar_rect(self) -> QRect:
+        return QRect(self._sidebar.mapTo(self, QPoint(0, 0)), self._sidebar.size())
+
+    def screen_widget(self, idx: int) -> QWidget:
+        return self._stack.widget(idx)
+
+    def current_screen(self) -> int:
+        return self._stack.currentIndex()
+
+    def content_rect(self) -> QRect:
+        return QRect(self._stack.mapTo(self, QPoint(0, 0)), self._stack.size())
+
+    def show_screen(self, idx: int) -> None:
+        if self._stack.currentIndex() == idx:
+            return
+        if idx == IDX_HOME:
+            self.show_home()
+        else:
+            self._sidebar.set_active(idx)
+            self._fade_to(idx)
 
     # ── Icone de barre des taches ─────────────────────────────────────────────
 

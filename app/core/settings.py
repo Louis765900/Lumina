@@ -26,6 +26,8 @@ def default_settings() -> dict[str, Any]:
         "prefer_image_first": True,
         "accepted_disclaimer": False,
         "first_launch_done": False,
+        "tutorial_done": False,
+        "tutorial_step": 0,
     }
 
 
@@ -96,6 +98,14 @@ def validate_settings(raw: Mapping[str, Any] | None) -> dict[str, Any]:
     first_launch_done = raw.get("first_launch_done")
     if isinstance(first_launch_done, bool):
         settings["first_launch_done"] = first_launch_done
+
+    tutorial_done = raw.get("tutorial_done")
+    if isinstance(tutorial_done, bool):
+        settings["tutorial_done"] = tutorial_done
+
+    tutorial_step = raw.get("tutorial_step")
+    if isinstance(tutorial_step, int) and not isinstance(tutorial_step, bool) and tutorial_step >= 0:
+        settings["tutorial_step"] = tutorial_step
 
     return settings
 

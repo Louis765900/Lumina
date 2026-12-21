@@ -8,6 +8,11 @@ Use this checklist before distributing a build.
 - Confirm no Python traceback or console appears.
 - Confirm first-launch wizard appears when settings are absent.
 - Complete the wizard and confirm Home opens.
+- Confirm the guided tour with Lumi starts by itself after the wizard and its six steps highlight the right elements.
+- Close Lumina in the middle of the tour, reopen it, and confirm the tour resumes at the same step.
+- Finish the tour, reopen Lumina, and confirm it does not start again; confirm "Visite guidée" in the sidebar and F1 replay it.
+- Repeat the tour with Windows display scaling at 125 % and 150 % and with a small window: the bubble must stay inside the window.
+- Confirm the taskbar, the title bar and `Lumina.exe` in Explorer show the new logo.
 
 ## 2. Settings Persistence
 
@@ -93,4 +98,5 @@ Reference case: IDE disk (e.g. Maxtor 2001) behind a USB-to-SATA/IDE adapter.
   - `native/lumina_scan/lumina_scan.exe`;
   - `app/plugins/carvers`;
   - `app/ui/styles.qss`;
+  - `app/ui/assets/lumina.png` and the six `app/ui/assets/lumi/*.png`;
   - `lumina.ico`.

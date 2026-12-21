@@ -6,6 +6,33 @@ numéros de version suivent [Semantic Versioning](https://semver.org/lang/fr/).
 
 ## [Non publié]
 
+### Ajouté
+
+- Lumi, la mascotte de Lumina, et une visite guidée en six étapes : choisir le
+  disque, cartes SD et clés USB, partitions, copie du disque, scan rapide ou
+  complet, récupération sans écraser l'original. Elle se lance seule au premier
+  démarrage ; chaque bulle met en évidence l'élément dont elle parle dans la
+  vraie fenêtre.
+- Boutons Suivant, Retour, Passer et Terminer (et les flèches ou Échap). La
+  progression est gardée : si Lumina est fermé en cours de visite, elle reprend
+  au même endroit. La visite se relance avec « Visite guidée » en bas de la barre
+  latérale ou la touche F1.
+- La visite s'adapte à la taille de la fenêtre et à la mise à l'échelle de
+  Windows (125 %, 150 %…).
+
+### Changé
+
+- Nouveau logo (dossier bleu, flèche de retour, fichier orange) partout :
+  fenêtre, barre des tâches, icône de l'exécutable, bannière GitHub et aperçu
+  pour les réseaux sociaux.
+- Le slogan « Gratuit jusqu'au dernier fichier. » apparaît dans la bannière et
+  dans l'assistant de premier lancement.
+
+### Corrigé
+
+- Écran des résultats dans une fenêtre étroite : les onglets de filtre, la
+  case « Masquer les fichiers système » et le sous-titre ne sont plus coupés.
+
 ## [2.0.0] — 2026-12-21
 
 Première version stable de Lumina 2. Elle a été éprouvée sur un vrai

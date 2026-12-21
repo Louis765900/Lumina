@@ -21,7 +21,7 @@ from PyQt6.QtWidgets import (
 
 from app.core.settings import load_settings, save_settings, validate_settings
 from app.ui.icons import app_icon
-from app.ui.palette import SUB, TEXT, WARN, WARN_BG
+from app.ui.palette import ACCENT, SUB, TEXT, WARN, WARN_BG
 from app.ui.widgets import Card, icon_tile
 
 
@@ -58,7 +58,11 @@ class SetupWizard(QDialog):
         )
         subtitle.setWordWrap(True)
         subtitle.setStyleSheet(f"color: {SUB}; font-size: 13px;")
+        slogan = QLabel("Gratuit jusqu\u2019au dernier fichier.")
+        slogan.setStyleSheet(f"color: {ACCENT}; font-size: 13px; font-weight: 600;")
         head_col.addWidget(title)
+        head_col.addWidget(slogan)
+        head_col.addSpacing(2)
         head_col.addWidget(subtitle)
         head.addLayout(head_col, 1)
         root.addLayout(head)

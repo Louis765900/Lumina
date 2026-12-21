@@ -1,17 +1,17 @@
 <p align="center">
-  <img src="docs/assets/banner.png" alt="Lumina — récupération de données libre et gratuite" width="100%">
+  <img src="docs/assets/banner.png" alt="Lumina — Gratuit jusqu’au dernier fichier." width="100%">
 </p>
 
 <p align="center">
   <a href="https://github.com/Louis765900/Lumina/actions/workflows/build.yml"><img src="https://github.com/Louis765900/Lumina/actions/workflows/build.yml/badge.svg" alt="Windows V2 Build & Test"></a>
-  <a href="https://github.com/Louis765900/Lumina/releases"><img src="https://img.shields.io/github/v/release/Louis765900/Lumina?label=version&color=1C6EAE" alt="Version"></a>
-  <a href="https://github.com/Louis765900/Lumina/releases"><img src="https://img.shields.io/github/downloads/Louis765900/Lumina/total?color=1C6EAE&label=t%C3%A9l%C3%A9chargements" alt="Téléchargements"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/Louis765900/Lumina?color=F5A524" alt="Licence"></a>
+  <a href="https://github.com/Louis765900/Lumina/releases"><img src="https://img.shields.io/github/v/release/Louis765900/Lumina?label=version&color=066BE2" alt="Version"></a>
+  <a href="https://github.com/Louis765900/Lumina/releases"><img src="https://img.shields.io/github/downloads/Louis765900/Lumina/total?color=066BE2&label=t%C3%A9l%C3%A9chargements" alt="Téléchargements"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/Louis765900/Lumina?color=FF962B" alt="Licence"></a>
   <br>
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?logo=windows&logoColor=white" alt="Windows 10 | 11">
   <img src="https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white" alt="Python 3.11+">
   <img src="https://img.shields.io/badge/moteur-Rust-B7410E?logo=rust&logoColor=white" alt="Moteur Rust">
-  <img src="https://img.shields.io/badge/tests-580%2B-34C759" alt="Plus de 580 tests">
+  <img src="https://img.shields.io/badge/tests-590%2B-34C759" alt="Plus de 590 tests">
   <a href="https://github.com/Louis765900/Lumina/commits/main"><img src="https://img.shields.io/github/last-commit/Louis765900/Lumina?color=64748B&label=dernier%20commit" alt="Dernier commit"></a>
 </p>
 
@@ -22,6 +22,8 @@
 
 <p align="center">
   <a href="https://github.com/Louis765900/Lumina/releases"><b>⬇️ Télécharger pour Windows</b></a>
+  &nbsp;·&nbsp;
+  <a href="#-lumi-votre-guide">Lumi, le guide</a>
   &nbsp;·&nbsp;
   <a href="#-en-trois-étapes">Tutoriel</a>
   &nbsp;·&nbsp;
@@ -46,6 +48,23 @@ le même travail gratuitement, en partant de trois règles :
   d'enregistrer les fichiers récupérés sur le disque qu'on analyse.
 - **Un disque fragile n'est lu qu'une fois.** Lumina le copie dans une image disque,
   puis toutes les analyses portent sur cette copie.
+
+## 🤖 Lumi, votre guide
+
+<img src="app/ui/assets/lumi/bonjour.png" alt="Lumi, la mascotte de Lumina" width="150" align="right">
+
+Au premier lancement, **Lumi** vous fait faire le tour de Lumina en six étapes :
+choisir le bon disque, brancher une clé USB ou une carte SD, comprendre les
+partitions, travailler sur une copie du disque, choisir entre scan rapide et scan
+complet, puis récupérer ses fichiers sans écraser l'original. Chaque bulle montre
+l'élément dont elle parle dans la vraie fenêtre.
+
+Les boutons **Suivant**, **Retour** et **Passer** (ou les flèches et Échap) guident
+la visite. Si vous fermez Lumina en cours de route, la visite reprend là où vous
+l'avez laissée. Pour la revoir, cliquez sur **Visite guidée** en bas de la barre
+latérale, ou appuyez sur **F1**.
+
+<p align="center"><img src="docs/screenshots/tour.png" alt="Lumi accueille l'utilisateur au premier lancement" width="88%"></p>
 
 ## 🎬 En trois étapes
 
@@ -98,6 +117,10 @@ dossier d'origine quand le système de fichiers les connaît encore.
   <tr>
     <td><img src="docs/screenshots/tools.png" alt="Outils avancés"><p align="center"><sub><b>Outils</b> : image disque, S.M.A.R.T., réparation JPEG / MP4</sub></p></td>
     <td><img src="docs/screenshots/setup.png" alt="Assistant de premier lancement"><p align="center"><sub><b>Premier lancement</b> : langue, dossier de récupération, avertissement</sub></p></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/tour.png" alt="Visite guidée : accueil de Lumi"><p align="center"><sub><b>Visite guidée</b> : Lumi présente Lumina en six étapes</sub></p></td>
+    <td><img src="docs/screenshots/tour_scan.png" alt="Visite guidée : choix du scan"><p align="center"><sub><b>Visite guidée</b> : l'élément expliqué est mis en évidence</sub></p></td>
   </tr>
 </table>
 
@@ -237,6 +260,7 @@ Le code est organisé ainsi :
 - [x] Moteur natif Rust pour les images disque
 - [x] Logo, icône et documentation illustrée
 - [x] Interface claire et sobre, avec la vraie barre de titre du système
+- [x] Nouvelle identité visuelle et visite guidée avec Lumi
 - [ ] Moteur Rust sur les disques physiques (pas seulement les images)
 - [ ] Parcours complet d'APFS
 - [ ] Exécutable signé

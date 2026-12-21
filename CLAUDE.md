@@ -338,7 +338,9 @@ Coverage is configured to exclude `app/ui/` (UI widgets aren't unit-tested). `my
 
 ## Build
 
-The Lumina logo lives in `assets/logo/lumina.svg` (and `lumina-small.svg` for ≤ 32 px). `python scripts/make_logo.py` renders every derived file: `lumina.ico`, `app/ui/assets/lumina.png` (window and title-bar icon through `app/ui/icons.py`), `assets/lumina.icns`, `assets/lumina.png`, `docs/assets/banner.png` and `docs/assets/social-preview.png`.
+The Lumina logo masters are PNGs: `assets/logo/lumina.png` (1024 px, transparent) and `assets/logo/banner.png` (1600×480, logo + name + slogan « Gratuit jusqu'au dernier fichier. »). `python scripts/make_logo.py` (Pillow) renders every derived file: `lumina.ico`, `app/ui/assets/lumina.png` (window and title-bar icon through `app/ui/icons.py`), `assets/lumina.icns`, `assets/lumina.png`, `assets/logo/lumina-*.png`, `docs/assets/logo-128.png`, `docs/assets/banner.png` (copy of the master) and `docs/assets/social-preview.png` (1280×640, built from the banner).
+
+The mascot Lumi lives in `app/ui/assets/lumi/*.png` (six 512 px illustrations used by the guided tour).
 
 The project includes `lumina.spec` (PyInstaller), `lumina.ico`, and a pre-compiled `lumina_engine.dll` (the old C bridge — unused). Build output goes to `build/` and `dist/`. The `stitch_export/` and `stitch_results/` folders appear to be export directories from a previous feature.
 
@@ -1149,6 +1151,17 @@ at their magic (257 / 32,769 bytes after the real start).
 - **Docs**: `scripts/make_screenshots.py` applies the theme and draws a Windows 11 title bar around the offscreen frames; `docs/screenshots/*.png` and `docs/gifs/*.gif` regenerated; README and CHANGELOG updated.
 - **Decisions**: Fusion everywhere (identical look on each OS, native frame around it); no `font-family` in styles; icons drawn in code instead of SVG files; no per-card opacity effects.
 - **Test result**: 552 passed, 6 skipped; UI tests 28 passed, 1 skipped.
+
+### Objectif 25 — New visual identity + Lumi guided tour
+
+- **Identity**: PNG logo and banner masters replace the SVGs; `scripts/make_logo.py` rewritten on Pillow (ICO 16–256 with light sharpening below 48 px, ICNS, PNG sizes, banner copy, social preview built from the banner's brand block and folders). Slogan added to the setup wizard.
+- **Added**: `app/ui/tutorial.py` — native PyQt6 guided tour (no WebView). `STEPS` (6 `TourStep`: screen, Lumi illustration, title, text, live target resolver, placement order, optional dialog preview). `TourOverlay` is a child widget covering the main window: dims everything except the target, draws an accent ring (animated), places `_LumiCard` with `place_card()` (first free spot among below/above/right/left/center, else least overlap), relayouts on resize, screen change and every 400 ms. Step 5 shows a grab of `_ScanModeDialog` (built with `WA_DontShowOnScreen`).
+- **Controls**: Suivant/Retour/Passer/Terminer, arrows, Enter, Esc. Progress in settings (`tutorial_done`, `tutorial_step`, validated in `app/core/settings.py`); `should_autostart()` drives the first-launch start (`main.py`, 450 ms after `show()`, after the setup wizard). Finish/skip return to the screen the user was on.
+- **Main window**: sidebar "Visite guidée" item (`help` glyph) and F1 → `MainWindow.start_tour(resume=False)`; refused with a message while a scan runs. Helpers used by the tour: `show_screen`, `sidebar_item`, `screen_widget`, `content_rect`.
+- **Results screen**: filter bar is a grid that moves sort + search to a second row when narrow; selection label wraps; `PageHeader` subtitle wraps.
+- **Packaging**: specs already copy `app/ui/assets` recursively; `pyproject.toml` package data adds `assets/lumi/*.png`. Checked with a PyInstaller build (assets present, frozen app starts the tour).
+- **Docs**: `docs/screenshots/tour.png`, `tour_scan.png` (made by `scripts/make_screenshots.py`); README "Lumi, votre guide" section.
+- **Tests**: `tests/test_tutorial.py` (13 tests: steps/illustrations, settings validation, persistence and resume, card placement, full walk, back/skip, sidebar replay, refusal during scan, resize).
 
 ### Update policy
 

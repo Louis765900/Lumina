@@ -548,6 +548,17 @@ def script(rec: Recorder, win) -> Iterator[int]:
     yield 2500
     rec.still("home")
 
+    # 5. Lumi's guided tour: the greeting and the choice of scan ──────────────
+    win.start_tour(resume=False, settings_path=TMP / "tour-settings.json")
+    yield 1200
+    framed(win).save(SHOTS / "tour.png", optimize=True)
+    for _ in range(4):
+        win._tour.next()
+    yield 1200
+    framed(win).save(SHOTS / "tour_scan.png", optimize=True)
+    win._tour.finish()
+    yield 800
+
     from app.core.settings import default_settings
     from app.ui.setup_wizard import SetupWizard
 

@@ -306,3 +306,14 @@ def _play(p: QPainter) -> None:
     path.lineTo(8, 18.5)
     path.closeSubpath()
     p.drawPath(path)
+
+
+@_icon("help")
+def _help(p: QPainter) -> None:
+    p.drawEllipse(QPointF(12, 12), 9, 9)
+    path = QPainterPath()
+    path.moveTo(9.3, 9.6)
+    path.cubicTo(9.3, 6.2, 14.9, 6.2, 14.9, 9.6)
+    path.cubicTo(14.9, 11.8, 12, 11.9, 12, 14.2)
+    p.drawPath(path)
+    _dot(p, 12, 17, 1.15)

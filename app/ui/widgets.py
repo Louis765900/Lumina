@@ -41,6 +41,7 @@ class PageHeader(QWidget):
         self.title.setStyleSheet(f"color: {TEXT}; font-size: 21px; font-weight: 600;")
         col.addWidget(self.title)
         self.subtitle = QLabel(subtitle)
+        self.subtitle.setWordWrap(True)  # long subtitles wrap on narrow windows
         self.subtitle.setStyleSheet(f"color: {SUB}; font-size: 13px;")
         self.subtitle.setVisible(bool(subtitle))
         col.addWidget(self.subtitle)

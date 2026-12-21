@@ -37,6 +37,7 @@ include = ["app", "app.*"]
 
 [tool.setuptools.package-data]
 "*" = ["*.qss", "*.png", "*.svg"]
+"app.ui" = ["styles.qss", "assets/*.png", "assets/lumi/*.png"]
 
 [project.optional-dependencies]
 windows = [

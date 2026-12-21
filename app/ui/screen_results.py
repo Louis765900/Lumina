@@ -44,6 +44,7 @@ from PyQt6.QtWidgets import (
     QProgressDialog,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -797,18 +798,30 @@ class ResultsScreen(QWidget):
         filter_bar.setStyleSheet(
             f"QWidget#ResultsFilterBar {{ border-bottom: 1px solid {LINE}; }}"
         )
-        fb = QHBoxLayout(filter_bar)
-        fb.setContentsMargins(PAGE_MARGIN - 8, 0, PAGE_MARGIN, 0)
-        fb.setSpacing(2)
+        # Tabs on the left, sort and search on the right; when the window is
+        # too narrow for both, sort and search go to a second line.
+        self._filter_bar = filter_bar
+        self._filter_grid = QGridLayout(filter_bar)
+        self._filter_grid.setContentsMargins(PAGE_MARGIN - 8, 0, PAGE_MARGIN, 0)
+        self._filter_grid.setHorizontalSpacing(10)
+        self._filter_grid.setVerticalSpacing(0)
+        self._filter_tabs = QWidget()
+        tabs = QHBoxLayout(self._filter_tabs)
+        tabs.setContentsMargins(0, 0, 0, 0)
+        tabs.setSpacing(2)
+        self._filter_tools = QWidget()
+        fb = QHBoxLayout(self._filter_tools)
+        fb.setContentsMargins(0, 0, 0, 0)
+        fb.setSpacing(0)
 
         self._filter_btns: dict[str, QPushButton] = {}
         for label in ("Tous", "Images", "Vidéos", "Audio", "Documents", "Archives", "Autres"):
             btn = QPushButton(label)
             btn.setFixedHeight(40)
+            btn.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
             btn.clicked.connect(lambda _, lbl=label: self._set_filter(lbl))
             self._filter_btns[label] = btn
-            fb.addWidget(btn)
-        fb.addStretch()
+            tabs.addWidget(btn)
 
         sort_lbl = QLabel("Trier par")
         sort_lbl.setStyleSheet(f"color: {SUB}; font-size: 12px;")
@@ -830,6 +843,10 @@ class ResultsScreen(QWidget):
         self._search.setFixedWidth(230)
         self._search.textChanged.connect(self._on_search)
         fb.addWidget(self._search)
+
+        self._filter_two_lines: bool | None = None
+        self._arrange_filter_bar()
+        filter_bar.installEventFilter(self)
 
         self._update_filter_styles()
         root.addWidget(filter_bar)
@@ -904,12 +921,15 @@ class ResultsScreen(QWidget):
         self._sys_toggle.setToolTip("Masquer les fichiers système (EXE, DLL, SYS, TMP…)")
         self._sys_toggle.toggled.connect(self._on_sys_toggle)
         ab.addSpacing(6)
+        self._sys_toggle.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
         ab.addWidget(self._sys_toggle)
-        ab.addStretch()
 
         self._sel_info_lbl = QLabel("Aucun fichier sélectionné")
         self._sel_info_lbl.setStyleSheet(f"color: {SUB}; font-size: 12px;")
-        ab.addWidget(self._sel_info_lbl)
+        # On a narrow window the count wraps instead of squeezing the checkbox.
+        self._sel_info_lbl.setWordWrap(True)
+        self._sel_info_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        ab.addWidget(self._sel_info_lbl, stretch=1)
         ab.addSpacing(6)
 
         self._recover_btn = QPushButton("Récupérer")
@@ -1027,6 +1047,8 @@ class ResultsScreen(QWidget):
         for lbl, btn in self._filter_btns.items():
             c = counts.get(lbl, 0)
             btn.setText(f"{lbl} ({c})" if c > 0 else lbl)
+        self._filter_tabs.adjustSize()
+        self._arrange_filter_bar()
 
     def _update_filter_styles(self):
         for label, btn in self._filter_btns.items():
@@ -1188,7 +1210,33 @@ class ResultsScreen(QWidget):
         if self._all_files and self._grid_column_count() != self._last_grid_cols:
             QTimer.singleShot(0, self._reflow_grid)
 
+    def _arrange_filter_bar(self) -> None:
+        m = self._filter_grid.contentsMargins()
+        needed = (
+            self._filter_tabs.sizeHint().width() + self._filter_tools.sizeHint().width()
+            + m.left() + m.right() + 24
+        )
+        two = self._filter_bar.width() < needed
+        if two == self._filter_two_lines:
+            return
+        self._filter_two_lines = two
+        grid = self._filter_grid
+        grid.removeWidget(self._filter_tabs)
+        grid.removeWidget(self._filter_tools)
+        grid.addWidget(self._filter_tabs, 0, 0, Qt.AlignmentFlag.AlignLeft)
+        if two:
+            grid.addWidget(self._filter_tools, 1, 0, Qt.AlignmentFlag.AlignLeft)
+            grid.setContentsMargins(m.left(), 0, m.right(), 10)
+            grid.setColumnStretch(0, 1)
+        else:
+            grid.addWidget(self._filter_tools, 0, 1, Qt.AlignmentFlag.AlignRight)
+            grid.setContentsMargins(m.left(), 0, m.right(), 0)
+            grid.setColumnStretch(0, 1)
+
     def eventFilter(self, obj, event):
+        if obj is getattr(self, "_filter_bar", None) and event.type() == QEvent.Type.Resize:
+            self._arrange_filter_bar()
+            return super().eventFilter(obj, event)
         if (
             event.type() == QEvent.Type.Resize
             and obj is self._grid_scroll.viewport()

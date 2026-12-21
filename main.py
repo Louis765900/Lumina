@@ -96,7 +96,7 @@ _install_crash_traces()
 
 def main():
     _startup(f"démarrage Lumina {VERSION} (admin={is_admin()}, exe={sys.executable})")
-    from PyQt6.QtCore import qInstallMessageHandler
+    from PyQt6.QtCore import QTimer, qInstallMessageHandler
     from PyQt6.QtWidgets import QApplication, QMessageBox
 
     qInstallMessageHandler(_qt_message_handler)
@@ -167,6 +167,8 @@ def main():
     _startup("création de la fenêtre")
     window = MainWindow()
     window.show()
+    # Lumi's guided tour, the first time (or where it was left).
+    QTimer.singleShot(450, window.maybe_start_tour)
     _startup("fenêtre affichée")
     code = app.exec()
     _startup(f"fermeture normale (code {code})")
