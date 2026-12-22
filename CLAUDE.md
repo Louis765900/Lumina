@@ -52,9 +52,9 @@ main.py
 MainWindow (QMainWindow, native frame: the OS draws title bar, icon and buttons)
   └── central QWidget "LuminaCentral"
        ├── body QHBoxLayout
-       │    ├── Sidebar "LuminaSidebar" (232px: brand, sections Récupération / Outils, NavItem rows, version)
+       │    ├── Sidebar "LuminaSidebar" (232px graphite: brand, sections Récupération / Outils, NavItem rows with lamps, Visite guidée + F1 keycap, Apparence menu, version)
        │    └── QStackedWidget "LuminaStack" (7 screens, IDX 0–6)
-       └── status bar QFrame "LuminaStatus" (28px)
+       └── status bar QFrame "LuminaStatus" (28px, status lamp: ok / accent blinking during a scan / warn in pause)
 ```
 
 ### Screen index map
@@ -266,28 +266,33 @@ Both `file_carver.py` and `screen_results.py` independently set up the same `log
 
 ## Styling
 
-`app/ui/theme.py` `apply_theme(app)` sets the Fusion style (same widgets on every OS), a light `QPalette`, the UI font (`palette.FONT_FAMILIES`, set with `QFont.setFamilies`: never put `font-family` in QSS or inline styles, Qt's QSS font lists are unreliable) and `app/ui/styles.qss`. The stylesheet names colours as `@TOKEN` (constants of `palette.py`) and images as `@IMG_*` (checkmark, chevrons), which `theme.py` draws with `glyphs.py` into a temp folder at start-up.
+`app/ui/theme.py` `apply_theme(app)` sets the Fusion style (same widgets on every OS), loads the bundled fonts (`load_fonts()`: DSEG7 Modern from `app/ui/assets/fonts/`), a `QPalette` built from the theme tokens (`qt_palette()`), the UI font (`palette.FONT_FAMILIES`, set with `QFont.setFamilies`: never put `font-family` in QSS or inline styles, Qt's QSS font lists are unreliable) and `app/ui/styles.qss`. The stylesheet names colours as `@TOKEN` (constants of `palette.py`) and images as `@IMG_*` (checkmark, chevrons, menu lamps), which `theme.py` draws with `glyphs.py` / `titanium.led_pixmap` into a temp folder at start-up.
 
+- **Themes**: `palette.py` holds two token dicts, `LIGHT` (Aluminium) and `DARK` (Graphite), and picks one **once, at import**, through `system_prefs.resolve_theme()`: env `LUMINA_THEME`, then the `theme` setting (`auto|light|dark`), then the OS. Screens copy colours at import, so a theme change needs a restart (`MainWindow._set_theme` offers it). Both dicts must keep the same keys (tested).
+- **Reduced motion**: `system_prefs.reduced_motion()` (env `LUMINA_REDUCE_MOTION`, setting `reduce_motion`, then the OS accessibility setting; cached, `refresh()` clears it). Every animation goes through it or `titanium.motion_ms()`: screen fade, toggle slide, lamp blink, tour ring.
 - `app/ui/palette.py`: the only colour source. The old `WIN98_*` / `BEVEL_*` / `CARD` names remain as aliases of the new colours for old imports; do not use them in new code.
+- `app/ui/titanium.py`: hand-painted instrument controls — `Led`, `ToggleSwitch`, `RingGauge` (DSEG7 figure, `set_value(None)` shows `--`), `SegmentedBar`, `SegmentedControl`, `Spinner`, `keycap()`, `plate_qss()`, `console_qss()`, `led_icon()`. Gauges never move by themselves: feed them real values only. Focus rings appear only for keyboard focus (`is_keyboard_focus`). `python -m app.ui.titanium_gallery` opens a test bench.
 - `app/ui/glyphs.py`: line icons drawn with QPainter (`glyph(name, color, size)` → `QPixmap`); no SVG plugin needed, sharp at any DPI. Add an icon with `@_icon("name")`.
-- `app/ui/widgets.py`: shared blocks — `PageHeader` (title, subtitle, actions on the right), `Card`, `section_title`, `muted`, `badge(text, kind)`, `icon_tile`, `UsageBar`, `empty_state`, `PAGE_MARGIN`.
-- Buttons: `setProperty("primary", True)` for the accent button, `"flat"` for link-style, `"danger"` for destructive. `:default` is not styled (Qt makes the focused dialog button default); in dialogs give secondary buttons `setAutoDefault(False)`.
+- `app/ui/widgets.py`: shared blocks — `PageHeader` (title, subtitle, actions on the right), `Card`, `section_title`, `muted`, `badge(text, kind)`, `icon_tile`, `UsageBar` (segmented, amber > 75 %, red > 90 %), `empty_state`, `PAGE_MARGIN`.
+- Buttons: `setProperty("primary", True)` for the orange key, `"flat"` for link-style, `"danger"` for destructive. Keys show travel with a thicker bottom border; pressed keys lose 1 px of it. `:default` is not styled (Qt makes the focused dialog button default); in dialogs give secondary buttons `setAutoDefault(False)`.
+- Shadows and glows are painted with QPainter, never with `QGraphicsDropShadowEffect` (see effect stacking below).
+- Design references and their licences: `docs/design/` (gallery built by `scripts/make_design_gallery.py`) and `THIRD_PARTY_NOTICES.md`.
 
 ### Color palette
 
-| Name | Value | Usage |
-|------|-------|-------|
-| BG | `#F5F6F8` | Window and page background |
-| SIDEBAR | `#EEF0F3` | Sidebar |
-| SURFACE / SURFACE2 | `#FFFFFF` / `#F9FAFB` | Cards / insets, consoles |
-| LINE / LINE2 | `#E3E6EB` / `#D0D5DD` | Card borders / input borders |
-| ACCENT | `#1E66B5` | Primary blue (ACCENT_SOFT `#EAF2FB` for selected backgrounds) |
-| OK | `#15803D` | Success green (OK_BG) |
-| WARN | `#B45309` | Warning amber (WARN_BG) |
-| ERR | `#B42318` | Error red (ERR_BG) |
-| TEXT / TEXT2 | `#161B22` / `#344054` | Primary text |
-| SUB | `#475467` | Secondary text |
-| MUTED | `#6B7480` | Tertiary / labels |
+| Token | Light (Aluminium) | Dark (Graphite) | Usage |
+|---|---|---|---|
+| BG | `#E4E4E1` | `#18181A` | Window and page background |
+| SURFACE | `#F4F4F2` | `#252527` | Plates (cards) |
+| SURFACE2 | `#EBEBE8` | `#1D1D1F` | Recessed wells: inputs, lists |
+| LINE / LINE2 | `#CFCFCB` / `#B8B8B5` | `#343437` / `#48484C` | Plate borders / key and input borders |
+| SIDEBAR | `#242426` | `#111113` | Graphite sidebar (SIDE_* tokens for its text) |
+| ACCENT / ACCENT2 | `#FF6A00` / `#FF852E` | `#FF6A00` / `#FF852E` | Orange keys, lit graduations, bars (same in both themes) |
+| ACCENT_TEXT | `#B34700` | `#FF8F3F` | Orange text on light surfaces (contrast ≥ 4.5) |
+| ACCENT_ON | `#111113` | `#111113` | Text on orange keys |
+| LED_OK / LED_WARN / LED_ERR | `#32D074` / `#FFB020` / `#FF453A` | `#32D074` / `#FFB020` / `#FF453A` | Lamps (same in both themes) |
+| OK / WARN / ERR | `#18794A` / `#8F5300` / `#B3261E` | `#4ADE8A` / `#FFB547` / `#FF7A71` | Status text (OK_BG, WARN_BG, ERR_BG) |
+| TEXT / SUB / MUTED | `#111113` / `#48484C` / `#626266` | `#EDEDEA` / `#ABABA7` / `#8E8E8A` | Text levels |
 
 ---
 
@@ -1162,6 +1167,18 @@ at their magic (257 / 32,769 bytes after the real start).
 - **Packaging**: specs already copy `app/ui/assets` recursively; `pyproject.toml` package data adds `assets/lumi/*.png`. Checked with a PyInstaller build (assets present, frozen app starts the tour).
 - **Docs**: `docs/screenshots/tour.png`, `tour_scan.png` (made by `scripts/make_screenshots.py`); README "Lumi, votre guide" section.
 - **Tests**: `tests/test_tutorial.py` (13 tests: steps/illustrations, settings validation, persistence and resume, card placement, full walk, back/skip, sidebar replay, refusal during scan, resize).
+
+### Objectif 26 — Titanium interface (instrument look, light/dark, reduced motion)
+
+- **Why**: give Lumina a premium, tactile look (precision instruments, hardware keys, lamps) instead of a generic flat UI, with a dark theme and accessibility settings, without touching the recovery engine.
+- **Research**: 29 references studied (Uiverse galaxy archive, Mantine, shadcn/ui, Radix, Motion, Qt theme libraries), licences checked one by one; the comparison table and a before/after gallery are in `docs/design/titanium-gallery.html` (offline, originals kept with their MIT credit in `docs/design/references/`). No web code is shipped: the principles were redrawn in Qt. PyQt-Fluent-Widgets rejected (GPL + paid tier), KSAplay/shy-rat-62 rejected (source not retrievable), looping loaders rejected (fake progress).
+- **Added**: `app/ui/system_prefs.py` (theme + reduced-motion resolution, OS probes with 1.5 s timeouts), `app/ui/titanium.py` (controls), `app/ui/titanium_gallery.py`, `app/ui/assets/fonts/` (DSEG7 Modern, OFL, licence alongside), `scripts/make_design_gallery.py`, `THIRD_PARTY_NOTICES.md`, `tests/test_titanium.py` (20 tests: settings, theme resolution, token parity, WCAG AA contrast in both themes, QSS tokens in each theme, controls, keyboard, reduced motion, real progress on the gauge).
+- **Rewritten**: `palette.py` (LIGHT/DARK token dicts), `styles.qss` (keys with travel, recessed wells, LED menu indicators, segmented progress, tooltip plate).
+- **Screens**: graphite sidebar with lamps, keyboard focus and Apparence menu (theme, animations, restart prompt); status lamp; scan screen with `RingGauge` + `SegmentedBar` + state lamp (`ScanScreen.paused_changed`); disk cards as focusable plates with a responding lamp; results filters as lamp keys and a `ToggleSwitch`; toggles in the imaging dialog and setup wizard (the disclaimer stays a checkbox); consoles as carbon screens; tour dim/halo per theme.
+- **Settings**: `theme` (`auto|light|dark`) and `reduce_motion` (`auto|on|off`) in `app/core/settings.py`. The only change outside `app/ui`.
+- **Docs**: screenshots regenerated (`docs/screenshots/`, `docs/screenshots/dark/` with `LUMINA_THEME=dark LUMINA_SHOTS_DIR=docs/screenshots/dark LUMINA_NO_GIFS=1`), GIFs regenerated, "before" captures kept in `docs/design/before/`. The specs bundle `LICENSE` and `THIRD_PARTY_NOTICES.md`; `pyproject.toml` package data adds the fonts.
+- **Validated** (Linux, offscreen Qt only): 1280×800, 1024×680, 960×620, `QT_SCALE_FACTOR=1.5`, both themes, Tab order through the sidebar and disk cards, paint cost (gauge ≈ 1 ms, bar ≈ 0.4 ms), PyInstaller Linux build starts with the fonts bundled. Not run on real Windows or macOS.
+- **Test result**: 616 passed, 7 skipped.
 
 ### Update policy
 

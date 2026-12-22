@@ -37,6 +37,10 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 os.environ["XDG_CONFIG_HOME"] = str(TMP / "config")
 os.environ["APPDATA"] = str(TMP / "appdata")
 os.environ["LUMINA_SCAN_ENGINE"] = "python"
+# Documentation pictures use the light theme unless LUMINA_THEME says otherwise
+# (LUMINA_THEME=dark LUMINA_SHOTS_DIR=docs/screenshots/dark LUMINA_NO_GIFS=1).
+os.environ.setdefault("LUMINA_THEME", "light")
+_DARK = os.environ["LUMINA_THEME"] == "dark"
 os.chdir(TMP)
 
 import demo_disk  # noqa: E402
@@ -54,8 +58,11 @@ from PyQt6.QtWidgets import (  # noqa: E402
     QWidget,
 )
 
-SHOTS = ROOT / "docs" / "screenshots"
+SHOTS = Path(os.environ.get("LUMINA_SHOTS_DIR") or ROOT / "docs" / "screenshots")
+if not SHOTS.is_absolute():
+    SHOTS = ROOT / SHOTS
 GIFS = ROOT / "docs" / "gifs"
+WRITE_GIFS = not os.environ.get("LUMINA_NO_GIFS")
 W, H = 1280, 800
 GIF_W = 1000
 FPS_MS = 90
@@ -226,11 +233,12 @@ _LOGO = Image.open(ROOT / "app" / "ui" / "assets" / "lumina.png").convert("RGBA"
 
 def with_title_bar(img: Image.Image, title: str) -> Image.Image:
     """Put a Windows 11 title bar (logo, title, minimise/maximise/close) on top."""
-    out = Image.new("RGB", (img.width, img.height + BAR), (243, 243, 243))
+    bar_bg, fg, ink = ((32, 32, 32), (240, 240, 240), (225, 225, 225)) if _DARK else (
+        (243, 243, 243), (28, 28, 28), (40, 40, 40))
+    out = Image.new("RGB", (img.width, img.height + BAR), bar_bg)
     d = ImageDraw.Draw(out)
     out.paste(_LOGO, (12, 8), _LOGO)
-    d.text((38, 8), title, fill=(28, 28, 28), font=TITLE_FONT)
-    ink = (40, 40, 40)
+    d.text((38, 8), title, fill=fg, font=TITLE_FONT)
     cx = img.width - 23  # close
     d.line([(cx - 5, 11), (cx + 5, 21)], fill=ink, width=1)
     d.line([(cx - 5, 21), (cx + 5, 11)], fill=ink, width=1)
@@ -239,8 +247,8 @@ def with_title_bar(img: Image.Image, title: str) -> Image.Image:
     nx = mx - 46  # minimise
     d.line([(nx - 5, 16), (nx + 5, 16)], fill=ink, width=1)
     out.paste(img, (0, BAR))
-    d.line([(0, BAR - 1), (out.width, BAR - 1)], fill=(229, 229, 229))
-    d.rectangle([0, 0, out.width - 1, out.height - 1], outline=(190, 190, 190))
+    d.line([(0, BAR - 1), (out.width, BAR - 1)], fill=(20, 20, 20) if _DARK else (229, 229, 229))
+    d.rectangle([0, 0, out.width - 1, out.height - 1], outline=(60, 60, 60) if _DARK else (190, 190, 190))
     return out
 
 
@@ -595,6 +603,8 @@ def main() -> int:
         return 1
 
     f, m = rec.frames, rec.marks
+    if not WRITE_GIFS:
+        return 0
     write_gif(f[m["imaging"] : m["scan"]], GIFS / "imaging.gif")
     write_gif(f[m["scan"] : m["recover"]], GIFS / "scan.gif")
     write_gif(f[m["recover"] : m["end"]], GIFS / "recover.gif")

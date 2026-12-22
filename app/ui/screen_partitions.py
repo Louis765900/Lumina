@@ -20,7 +20,8 @@ from PyQt6.QtWidgets import (
 )
 
 from app.ui.disk_refresh import DiskListWorker
-from app.ui.palette import ERR, LINE, MUTED, OK, SUB, TEXT, WARN
+from app.ui.palette import ERR, MUTED, OK, SUB, TEXT, WARN
+from app.ui.titanium import plate_qss
 from app.ui.widgets import PAGE_MARGIN, Card, PageHeader, UsageBar, badge, icon_tile, section_title
 
 
@@ -69,10 +70,7 @@ class _PartRow(QFrame):
     def __init__(self, part, parent=None):
         super().__init__(parent)
         self.setObjectName("PartRow")
-        self.setStyleSheet(
-            "QFrame#PartRow { background-color: #FFFFFF;"
-            f" border: 1px solid {LINE}; border-radius: 8px; }}"
-        )
+        self.setStyleSheet(plate_qss("PartRow"))
         lay = QHBoxLayout(self)
         lay.setContentsMargins(16, 14, 16, 14)
         lay.setSpacing(14)
@@ -116,7 +114,7 @@ class _PartRow(QFrame):
         stat_row.addStretch()
         stat_row.addWidget(p)
         right.addLayout(stat_row)
-        bar = UsageBar(frac, ERR if frac > 0.9 else (WARN if frac > 0.75 else "#1E66B5"))
+        bar = UsageBar(frac)
         right.addWidget(bar)
         holder = QWidget()
         holder.setFixedWidth(260)

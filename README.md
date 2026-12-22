@@ -124,6 +124,15 @@ dossier d'origine quand le système de fichiers les connaît encore.
   </tr>
 </table>
 
+### Thème sombre
+
+<p align="center"><img src="docs/screenshots/dark/scan.png" alt="Scan en cours, thème sombre" width="88%"></p>
+
+Lumina suit le thème clair ou sombre du système. On peut le choisir dans
+**Apparence**, en bas de la barre latérale, comme la réduction des animations.
+La [galerie de design](docs/design/titanium-gallery.html) montre l'avant / après
+de chaque écran et les composants qui ont inspiré l'interface.
+
 ## ✨ Fonctionnalités
 
 | | |
@@ -290,4 +299,7 @@ rester sous la même licence, avec son code source.
 [GNU ddrescue](https://www.gnu.org/software/ddrescue/) pour la copie de disques
 abîmés, [PhotoRec et TestDisk](https://www.cgsecurity.org/) pour la recherche par
 contenu, et le format [DFXML](https://github.com/dfxml-working-group) pour les
-rapports.
+rapports. L'interface s'inspire de composants libres d'[Uiverse](https://uiverse.io)
+et de [Mantine](https://mantine.dev) ; le chiffre de la jauge utilise la police
+[DSEG](https://github.com/keshikan/DSEG). Détails dans
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

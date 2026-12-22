@@ -19,7 +19,8 @@ from PyQt6.QtWidgets import (
 
 from app.ui.disk_refresh import DiskListWorker
 from app.ui.glyphs import glyph
-from app.ui.palette import LINE, MUTED, SURFACE, TEXT
+from app.ui.palette import MUTED, TEXT
+from app.ui.titanium import plate_qss
 from app.ui.widgets import PAGE_MARGIN, PageHeader, UsageBar, empty_state, icon_tile
 
 
@@ -42,10 +43,7 @@ class _DeviceCard(QFrame):
         super().__init__(parent)
         self._disk = disk
         self.setObjectName("DeviceCard")
-        self.setStyleSheet(
-            f"QFrame#DeviceCard {{ background-color: {SURFACE};"
-            f" border: 1px solid {LINE}; border-radius: 8px; }}"
-        )
+        self.setStyleSheet(plate_qss("DeviceCard"))
 
         lay = QHBoxLayout(self)
         lay.setContentsMargins(16, 14, 16, 14)

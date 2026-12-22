@@ -11,7 +11,7 @@ _rust_bin = "native/lumina_scan/target/release/lumina_scan"
 if os.path.exists(_rust_bin):
     _extra_binaries.append((_rust_bin, "native/lumina_scan"))
 
-_extra_datas = [("app/ui/styles.qss", "app/ui"), ("app/ui/assets", "app/ui/assets")]
+_extra_datas = [("app/ui/styles.qss", "app/ui"), ("app/ui/assets", "app/ui/assets"), ("LICENSE", "."), ("THIRD_PARTY_NOTICES.md", ".")]
 _plugin_hiddenimports = collect_submodules("app.plugins")
 _module_hiddenimports = collect_submodules("app.modules")
 _plugin_datas = collect_data_files("app.plugins.carvers", include_py_files=True)

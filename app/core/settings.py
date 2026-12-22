@@ -11,6 +11,8 @@ _log = logging.getLogger("lumina.settings")
 
 VALID_LANGUAGES = {"fr", "en"}
 VALID_SCAN_ENGINES = {"auto", "python", "native"}
+VALID_THEMES = {"auto", "light", "dark"}
+VALID_MOTION = {"auto", "on", "off"}
 
 
 def _default_recovery_dir() -> str:
@@ -28,6 +30,8 @@ def default_settings() -> dict[str, Any]:
         "first_launch_done": False,
         "tutorial_done": False,
         "tutorial_step": 0,
+        "theme": "auto",
+        "reduce_motion": "auto",
     }
 
 
@@ -106,6 +110,14 @@ def validate_settings(raw: Mapping[str, Any] | None) -> dict[str, Any]:
     tutorial_step = raw.get("tutorial_step")
     if isinstance(tutorial_step, int) and not isinstance(tutorial_step, bool) and tutorial_step >= 0:
         settings["tutorial_step"] = tutorial_step
+
+    theme = raw.get("theme")
+    if isinstance(theme, str) and theme.strip().lower() in VALID_THEMES:
+        settings["theme"] = theme.strip().lower()
+
+    reduce_motion = raw.get("reduce_motion")
+    if isinstance(reduce_motion, str) and reduce_motion.strip().lower() in VALID_MOTION:
+        settings["reduce_motion"] = reduce_motion.strip().lower()
 
     return settings
 

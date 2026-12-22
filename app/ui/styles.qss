@@ -1,11 +1,12 @@
 /* ============================================================
-   Lumina — application stylesheet
-   Light, neutral, square. Colours are @TOKENS from palette.py,
+   Lumina — "Titanium" application stylesheet
+   Machined plates, keys with travel, recessed wells, LED-like
+   segments. Colours are @TOKENS from palette.py (light or dark),
    images are @IMG_* drawn by glyphs.py (see theme.py).
    The font comes from QApplication.setFont(): no font-family here.
    ============================================================ */
 
-* {
+QAbstractItemView {
     outline: none;
 }
 
@@ -16,70 +17,115 @@ QProgressDialog {
     background-color: @BG;
 }
 
+QWidget {
+    color: @TEXT;
+}
+
 QLabel {
     background: transparent;
     color: @TEXT;
 }
 
-/* ── Buttons ──────────────────────────────────────────────── */
+/* ── Keys (buttons): satin cap, darker lower edge = travel ─── */
 QPushButton {
-    background-color: @SURFACE;
+    background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 @BTN_TOP, stop:1 @BTN_BOTTOM);
     color: @TEXT;
     font-size: 13px;
-    font-weight: 500;
-    padding: 6px 14px;
+    font-weight: 600;
+    padding: 6px 14px 5px 14px;
     min-height: 20px;
-    border: 1px solid @LINE2;
-    border-radius: 6px;
+    border: 1px solid @BTN_EDGE;
+    border-bottom: 2px solid @BTN_SHADOW;
+    border-radius: 4px;
 }
 
 QPushButton:hover {
-    background-color: @HOVER;
-    border: 1px solid #C2C8D2;
+    background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 @BTN_TOP, stop:1 @HOVER);
+    border: 1px solid @LINE2;
+    border-bottom: 2px solid @BTN_SHADOW;
+}
+
+QPushButton:focus {
+    border: 1px solid @ACCENT;
+    border-bottom: 2px solid @ACCENT;
 }
 
 QPushButton:pressed {
-    background-color: #E6E9EE;
+    background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 @BTN_PRESSED_TOP, stop:1 @BTN_PRESSED_BOTTOM);
+    border: 1px solid @BTN_EDGE;
+    border-bottom: 1px solid @BTN_EDGE;
+    padding: 7px 14px 5px 14px;
 }
 
 QPushButton:checked {
-    background-color: @ACCENT_SOFT;
-    color: @ACCENT;
-    border: 1px solid @ACCENT_SOFT2;
+    background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 @BTN_PRESSED_TOP, stop:1 @BTN_PRESSED_BOTTOM);
+    color: @TEXT;
+    border: 1px solid @BTN_EDGE;
+    border-bottom: 1px solid @BTN_EDGE;
+    padding: 7px 14px 5px 14px;
 }
 
-QPushButton:disabled {
-    color: #98A2B3;
-    background-color: @SURFACE2;
-    border: 1px solid @LINE;
-}
-
-QPushButton[primary="true"] {
-    background-color: @ACCENT;
-    color: #FFFFFF;
-    font-weight: 600;
+QPushButton:checked:focus {
     border: 1px solid @ACCENT;
 }
 
+QPushButton:disabled {
+    color: @DISABLED;
+    background-color: @SURFACE2;
+    border: 1px solid @LINE;
+    border-bottom: 1px solid @LINE;
+}
+
+/* Signal-orange key: the main action of a screen. */
+QPushButton[primary="true"] {
+    background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 @ACCENT2, stop:1 @ACCENT);
+    color: @ACCENT_ON;
+    font-weight: 700;
+    border: 1px solid @ACCENT_EDGE;
+    border-bottom: 2px solid @ACCENT_EDGE;
+}
+
 QPushButton[primary="true"]:hover {
-    background-color: @ACCENT_HOVER;
-    border: 1px solid @ACCENT_HOVER;
+    background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 @ACCENT2, stop:1 @ACCENT_HOVER);
+}
+
+QPushButton[primary="true"]:focus {
+    border: 1px solid @TEXT;
+    border-bottom: 2px solid @TEXT;
+}
+
+QPushButton[primary="true"]:pressed {
+    background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 @ACCENT_PRESSED, stop:1 @ACCENT);
+    border: 1px solid @ACCENT_EDGE;
+    border-bottom: 1px solid @ACCENT_EDGE;
 }
 
 QPushButton[primary="true"]:disabled {
-    background-color: #A9C3E3;
-    border: 1px solid #A9C3E3;
-    color: #FFFFFF;
+    background-color: @ACCENT_SOFT;
+    color: @DISABLED;
+    border: 1px solid @ACCENT_SOFT2;
+    border-bottom: 1px solid @ACCENT_SOFT2;
 }
 
 QPushButton[flat="true"] {
     background: transparent;
     border: 1px solid transparent;
-    color: @ACCENT;
+    color: @ACCENT_TEXT;
+    padding: 6px 10px;
 }
 
 QPushButton[flat="true"]:hover {
     background-color: @ACCENT_SOFT;
+    border: 1px solid transparent;
+}
+
+QPushButton[flat="true"]:focus {
+    border: 1px solid @ACCENT;
+}
+
+QPushButton[flat="true"]:pressed {
+    background-color: @ACCENT_SOFT2;
+    padding: 6px 10px;
 }
 
 QPushButton[danger="true"] {
@@ -97,28 +143,34 @@ QPushButton::menu-indicator {
 QToolButton {
     background: transparent;
     border: 1px solid transparent;
-    border-radius: 6px;
+    border-radius: 4px;
     padding: 4px;
 }
 
 QToolButton:hover {
     background-color: @HOVER;
+    border: 1px solid @LINE;
 }
 
-/* ── Text inputs ──────────────────────────────────────────── */
+QToolButton:focus {
+    border: 1px solid @ACCENT;
+}
+
+/* ── Text inputs: recessed wells ──────────────────────────── */
 QLineEdit,
 QTextEdit,
 QPlainTextEdit,
 QSpinBox,
 QDoubleSpinBox {
-    background-color: @SURFACE;
+    background-color: @SURFACE2;
     color: @TEXT;
     selection-background-color: @ACCENT;
-    selection-color: #FFFFFF;
+    selection-color: @ACCENT_ON;
     padding: 6px 9px;
     font-size: 13px;
     border: 1px solid @LINE2;
-    border-radius: 6px;
+    border-top: 1px solid @BTN_SHADOW;
+    border-radius: 4px;
 }
 
 QLineEdit,
@@ -128,7 +180,7 @@ QSpinBox {
 
 QLineEdit:hover,
 QSpinBox:hover {
-    border: 1px solid #B6BDC8;
+    border: 1px solid @BTN_SHADOW;
 }
 
 QLineEdit:focus,
@@ -142,7 +194,7 @@ QLineEdit:disabled,
 QTextEdit:disabled,
 QSpinBox:disabled {
     background-color: @SURFACE2;
-    color: #98A2B3;
+    color: @DISABLED;
     border: 1px solid @LINE;
 }
 
@@ -160,29 +212,32 @@ QSpinBox::down-button {
 QSpinBox::up-arrow { image: url(@IMG_UP); width: 10px; height: 10px; }
 QSpinBox::down-arrow { image: url(@IMG_DOWN); width: 10px; height: 10px; }
 
-/* ── Combo box ────────────────────────────────────────────── */
+/* ── Combo box: a key that opens a list ───────────────────── */
 QComboBox {
-    background-color: @SURFACE;
+    background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 @BTN_TOP, stop:1 @BTN_BOTTOM);
     color: @TEXT;
     padding: 5px 30px 5px 10px;
     min-height: 20px;
     font-size: 13px;
-    border: 1px solid @LINE2;
-    border-radius: 6px;
+    border: 1px solid @BTN_EDGE;
+    border-bottom: 2px solid @BTN_SHADOW;
+    border-radius: 4px;
 }
 
 QComboBox:hover {
-    border: 1px solid #B6BDC8;
+    border: 1px solid @LINE2;
+    border-bottom: 2px solid @BTN_SHADOW;
 }
 
 QComboBox:focus,
 QComboBox:on {
     border: 1px solid @ACCENT;
+    border-bottom: 2px solid @ACCENT;
 }
 
 QComboBox:disabled {
     background-color: @SURFACE2;
-    color: #98A2B3;
+    color: @DISABLED;
     border: 1px solid @LINE;
 }
 
@@ -217,10 +272,10 @@ QComboBox QAbstractItemView {
 QComboBox QAbstractItemView::item {
     min-height: 28px;
     padding: 0px 8px;
-    border-radius: 4px;
+    border-radius: 3px;
 }
 
-/* ── Check boxes and radio buttons ────────────────────────── */
+/* ── Check boxes (key caps) and radio buttons ─────────────── */
 QCheckBox,
 QRadioButton {
     spacing: 8px;
@@ -232,18 +287,30 @@ QRadioButton {
 QCheckBox::indicator {
     width: 16px;
     height: 16px;
-    background-color: @SURFACE;
-    border: 1px solid #98A2B3;
-    border-radius: 4px;
+    background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 @BTN_TOP, stop:1 @BTN_BOTTOM);
+    border: 1px solid @BTN_EDGE;
+    border-bottom: 2px solid @BTN_SHADOW;
+    border-radius: 3px;
 }
 
 QCheckBox::indicator:hover {
     border: 1px solid @ACCENT;
+    border-bottom: 2px solid @ACCENT;
+}
+
+QCheckBox:focus {
+    color: @TEXT;
+}
+
+QCheckBox::indicator:focus {
+    border: 1px solid @ACCENT;
+    border-bottom: 2px solid @ACCENT;
 }
 
 QCheckBox::indicator:checked {
-    background-color: @ACCENT;
-    border: 1px solid @ACCENT;
+    background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 @ACCENT2, stop:1 @ACCENT);
+    border: 1px solid @ACCENT_EDGE;
+    border-bottom: 1px solid @ACCENT_EDGE;
     image: url(@IMG_CHECK);
 }
 
@@ -255,8 +322,8 @@ QCheckBox::indicator:disabled {
 QRadioButton::indicator {
     width: 16px;
     height: 16px;
-    background-color: @SURFACE;
-    border: 1px solid #98A2B3;
+    background-color: @WELL;
+    border: 1px solid @BTN_EDGE;
     border-radius: 8px;
 }
 
@@ -265,19 +332,20 @@ QRadioButton::indicator:hover {
 }
 
 QRadioButton::indicator:checked {
-    background-color: @SURFACE;
-    border: 5px solid @ACCENT;
+    background-color: @ACCENT;
+    border: 4px solid @WELL;
 }
 
-/* ── Group boxes ──────────────────────────────────────────── */
+/* ── Group boxes: engraved plate ──────────────────────────── */
 QGroupBox {
     background-color: @SURFACE;
     border: 1px solid @LINE;
-    border-radius: 8px;
+    border-top: 1px solid @LINE_HI;
+    border-radius: 4px;
     margin-top: 22px;
     padding: 14px 12px 12px 12px;
-    font-size: 13px;
-    font-weight: 600;
+    font-size: 12px;
+    font-weight: 700;
 }
 
 QGroupBox::title {
@@ -286,11 +354,11 @@ QGroupBox::title {
     left: 2px;
     top: 0px;
     padding: 0px 2px;
-    color: @TEXT;
+    color: @SUB;
     background: transparent;
 }
 
-/* ── Scroll bars: thin, no arrows ─────────────────────────── */
+/* ── Scroll bars: thin rails ──────────────────────────────── */
 QScrollBar:vertical {
     background: transparent;
     width: 12px;
@@ -298,14 +366,14 @@ QScrollBar:vertical {
 }
 
 QScrollBar::handle:vertical {
-    background-color: #C9CED6;
+    background-color: @LINE2;
     min-height: 36px;
-    border-radius: 4px;
+    border-radius: 3px;
     margin: 0px 2px;
 }
 
 QScrollBar::handle:vertical:hover {
-    background-color: #A9B0BB;
+    background-color: @MUTED;
 }
 
 QScrollBar:horizontal {
@@ -315,14 +383,14 @@ QScrollBar:horizontal {
 }
 
 QScrollBar::handle:horizontal {
-    background-color: #C9CED6;
+    background-color: @LINE2;
     min-width: 36px;
-    border-radius: 4px;
+    border-radius: 3px;
     margin: 2px 0px;
 }
 
 QScrollBar::handle:horizontal:hover {
-    background-color: #A9B0BB;
+    background-color: @MUTED;
 }
 
 QScrollBar::add-line,
@@ -349,7 +417,7 @@ QTableView {
     alternate-background-color: @SURFACE2;
     color: @TEXT;
     border: 1px solid @LINE;
-    border-radius: 8px;
+    border-radius: 4px;
     gridline-color: @LINE;
     selection-background-color: @ACCENT_SOFT;
     selection-color: @TEXT;
@@ -383,8 +451,8 @@ QHeaderView {
 QHeaderView::section {
     background-color: @SURFACE2;
     color: @SUB;
-    font-size: 12px;
-    font-weight: 600;
+    font-size: 11px;
+    font-weight: 700;
     padding: 7px 8px;
     border: none;
     border-bottom: 1px solid @LINE;
@@ -395,32 +463,35 @@ QTableCornerButton::section {
     border: none;
 }
 
-/* ── Progress bars ────────────────────────────────────────── */
+/* ── Progress bars: a row of lamps in a recessed slot ─────── */
 QProgressBar {
-    background-color: #E7EAEE;
-    border: none;
-    border-radius: 4px;
-    min-height: 8px;
-    max-height: 8px;
+    background-color: @WELL;
+    border: 1px solid @BTN_EDGE;
+    border-radius: 3px;
+    min-height: 10px;
+    max-height: 10px;
+    padding: 1px;
     text-align: center;
     color: transparent;
 }
 
 QProgressBar::chunk {
-    background-color: @ACCENT;
-    border-radius: 4px;
+    background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 @ACCENT2, stop:1 @ACCENT);
+    width: 5px;
+    margin-right: 2px;
+    border-radius: 1px;
 }
 
 QProgressDialog QProgressBar {
-    min-height: 8px;
-    max-height: 8px;
+    min-height: 10px;
+    max-height: 10px;
 }
 
 /* ── Tabs ─────────────────────────────────────────────────── */
 QTabWidget::pane {
     background-color: @SURFACE;
     border: 1px solid @LINE;
-    border-radius: 8px;
+    border-radius: 4px;
     top: -1px;
 }
 
@@ -434,16 +505,16 @@ QTabBar::tab {
 }
 
 QTabBar::tab:selected {
-    color: @ACCENT;
+    color: @TEXT;
     border-bottom: 2px solid @ACCENT;
-    font-weight: 600;
+    font-weight: 700;
 }
 
 QTabBar::tab:hover:!selected {
     color: @TEXT;
 }
 
-/* ── Menus ────────────────────────────────────────────────── */
+/* ── Menus: graphite pop-up plate ─────────────────────────── */
 QMenuBar {
     background-color: @BG;
     border-bottom: 1px solid @LINE;
@@ -456,19 +527,20 @@ QMenuBar::item {
 
 QMenuBar::item:selected {
     background-color: @HOVER;
-    border-radius: 4px;
+    border-radius: 3px;
 }
 
 QMenu {
     background-color: @SURFACE;
     border: 1px solid @LINE2;
-    border-radius: 8px;
+    border-top: 1px solid @LINE_HI;
+    border-radius: 5px;
     padding: 5px;
 }
 
 QMenu::item {
     padding: 7px 26px 7px 12px;
-    border-radius: 4px;
+    border-radius: 3px;
     color: @TEXT;
     font-size: 13px;
 }
@@ -478,17 +550,36 @@ QMenu::item:selected {
     color: @TEXT;
 }
 
+QMenu::item:disabled {
+    color: @DISABLED;
+}
+
 QMenu::separator {
     height: 1px;
     background-color: @LINE;
     margin: 5px 6px;
 }
 
-/* ── Tool tips ────────────────────────────────────────────── */
+QMenu::indicator {
+    width: 14px;
+    height: 14px;
+    left: 6px;
+}
+
+QMenu::indicator:checked {
+    image: url(@IMG_LED_ON);
+}
+
+QMenu::indicator:unchecked {
+    image: url(@IMG_LED_OFF);
+}
+
+/* ── Tool tips: a dark label with an orange index ─────────── */
 QToolTip {
-    background-color: #1F2733;
-    color: #FFFFFF;
+    background-color: @TOOLTIP_BG;
+    color: @TOOLTIP_TEXT;
     border: none;
+    border-left: 3px solid @ACCENT;
     padding: 6px 9px;
     font-size: 12px;
 }
@@ -524,23 +615,24 @@ QSplitter::handle {
 }
 
 QSlider::groove:horizontal {
-    height: 4px;
-    background-color: #E3E6EB;
-    border-radius: 2px;
+    height: 6px;
+    background-color: @WELL;
+    border: 1px solid @BTN_EDGE;
+    border-radius: 3px;
 }
 
 QSlider::sub-page:horizontal {
     background-color: @ACCENT;
-    border-radius: 2px;
+    border-radius: 3px;
 }
 
 QSlider::handle:horizontal {
-    background-color: @SURFACE;
-    border: 1px solid @LINE2;
-    width: 16px;
-    height: 16px;
+    background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #5C5C5F, stop:1 #2A2A2C);
+    border: 1px solid #151516;
+    width: 14px;
+    height: 18px;
     margin: -7px 0px;
-    border-radius: 8px;
+    border-radius: 3px;
 }
 
 QStatusBar {

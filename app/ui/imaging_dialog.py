@@ -18,7 +18,6 @@ from pathlib import Path
 from PyQt6.QtCore import QRectF, Qt, QThread, pyqtSignal
 from PyQt6.QtGui import QColor, QPainter, QPainterPath
 from PyQt6.QtWidgets import (
-    QCheckBox,
     QComboBox,
     QDialog,
     QFileDialog,
@@ -53,24 +52,30 @@ from app.core.platform import device_size, to_raw_device
 from app.core.recovery import default_recovery_dir, ensure_lumina_log
 from app.ui.palette import (
     ERR,
+    LED_ERR,
+    LED_OK,
+    LED_WARN,
     LINE,
     MUTED,
     OK,
     SUB,
     SURFACE2,
     TEXT,
+    TRACK,
     WARN,
     WARN_BG,
+    WARN_LINE,
 )
+from app.ui.titanium import ToggleSwitch, mono_font
 from app.ui.widgets import Card, icon_tile
 
 _log = logging.getLogger("lumina.imaging")
 
 _STATUS_COLORS = {
-    FINISHED: QColor(OK),
-    BAD: QColor(ERR),
-    NON_TRIMMED: QColor(WARN),
-    NON_TRIED: QColor("#E4E7EC"),
+    FINISHED: QColor(LED_OK),
+    BAD: QColor(LED_ERR),
+    NON_TRIMMED: QColor(LED_WARN),
+    NON_TRIED: QColor(TRACK),
 }
 
 _PHASE_LABELS = {
@@ -294,7 +299,7 @@ class ImagingDialog(QDialog):
         self._retries.setToolTip("Nombre de nouvelles lectures des secteurs illisibles à la fin.")
         form.addRow(self._form_label("Relectures des zones illisibles"), self._retries)
 
-        self._media_first = QCheckBox("Copier d'abord les photos et les vidéos (recommandé)")
+        self._media_first = ToggleSwitch("Copier d'abord les photos et les vidéos (recommandé)")
         self._media_first.setChecked(True)
         self._media_first.setToolTip(
             "Lumina lit la liste des fichiers du disque, copie les photos et les vidéos, "
@@ -316,13 +321,13 @@ class ImagingDialog(QDialog):
         self._protect_box.setObjectName("ProtectBox")
         self._protect_box.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self._protect_box.setStyleSheet(
-            f"QWidget#ProtectBox {{ background-color: {WARN_BG}; border: 1px solid #F3D9AE;"
-            "border-radius: 8px; }"
+            f"QWidget#ProtectBox {{ background-color: {WARN_BG}; border: 1px solid {WARN_LINE};"
+            f" border-left: 4px solid {LED_WARN}; border-radius: 4px; }}"
         )
         prot_row = QHBoxLayout(self._protect_box)
         prot_row.setContentsMargins(14, 10, 12, 10)
         prot_row.setSpacing(12)
-        prot_row.addWidget(icon_tile("shield", 32, WARN, "#FDEBCB"))
+        prot_row.addWidget(icon_tile("shield", 32, WARN))
         self._protect_lbl = QLabel(
             "Vieux disque ? Empêchez Windows de l'ouvrir pendant la copie : "
             "il ne sera plus bloqué ni fatigué par l'Explorateur."
@@ -359,17 +364,18 @@ class ImagingDialog(QDialog):
         prog.addWidget(self._map_bar)
 
         legend = QLabel(
-            f"<span style='color:{OK}'>●</span>&nbsp;sauvegardé &nbsp;&nbsp; "
-            f"<span style='color:{WARN}'>●</span>&nbsp;à relire secteur par secteur &nbsp;&nbsp; "
-            f"<span style='color:{ERR}'>●</span>&nbsp;illisible &nbsp;&nbsp; "
-            f"<span style='color:#C4C9D1'>●</span>&nbsp;pas encore lu"
+            f"<span style='color:{LED_OK}'>■</span>&nbsp;sauvegardé &nbsp;&nbsp; "
+            f"<span style='color:{LED_WARN}'>■</span>&nbsp;à relire secteur par secteur &nbsp;&nbsp; "
+            f"<span style='color:{LED_ERR}'>■</span>&nbsp;illisible &nbsp;&nbsp; "
+            f"<span style='color:{TRACK}'>■</span>&nbsp;pas encore lu"
         )
         legend.setStyleSheet(f"color: {SUB}; font-size: 12px;")
         prog.addWidget(legend)
 
         self._stats = QLabel("")
+        self._stats.setFont(mono_font(12))
         self._stats.setStyleSheet(
-            f"background-color: {SURFACE2}; border: 1px solid {LINE}; border-radius: 6px;"
+            f"background-color: {SURFACE2}; border: 1px solid {LINE}; border-radius: 3px;"
             f"padding: 8px 10px; color: {TEXT}; font-size: 12px;"
         )
         self._stats.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)

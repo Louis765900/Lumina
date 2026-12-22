@@ -10,6 +10,7 @@ left, the screens in a QStackedWidget, a thin status bar at the bottom.
 from PyQt6.QtCore import (
     QEasingCurve,
     QPoint,
+    QPointF,
     QPropertyAnimation,
     QRect,
     QRectF,
@@ -43,14 +44,25 @@ from app.ui.palette import (
     ACCENT,
     ACCENT_SOFT,
     ACCENT_SOFT2,
+    ACCENT_TEXT,
     BG,
+    BTN_BOTTOM,
+    BTN_EDGE,
+    BTN_PRESSED_BOTTOM,
+    BTN_PRESSED_TOP,
+    BTN_SHADOW,
+    BTN_TOP,
     LINE,
-    MUTED,
+    SIDE_ACTIVE,
+    SIDE_HOVER,
+    SIDE_LINE,
+    SIDE_MUTED,
+    SIDE_TEXT,
     SIDEBAR,
     SUB,
     SURFACE,
+    SURFACE_LOW,
     TEXT,
-    TEXT2,
 )
 from app.ui.screen_home import HomeScreen
 from app.ui.screen_partitions import PartitionsScreen
@@ -59,6 +71,8 @@ from app.ui.screen_results import ResultsScreen
 from app.ui.screen_scan import ScanScreen
 from app.ui.screen_sd_card import SdCardScreen
 from app.ui.screen_tools import ToolsScreen
+from app.ui.system_prefs import reduced_motion
+from app.ui.titanium import Led, keycap, paint_led
 
 # ── Indices des écrans ────────────────────────────────────────────────────────
 IDX_HOME       = 0
@@ -69,8 +83,6 @@ IDX_PARTITIONS = 4
 IDX_REPAIR     = 5
 IDX_TOOLS      = 6
 
-_HOVER_NAV = "#E3E7EC"
-
 
 # ═══════════════════════════════════════════════════════════════════════════════
 #  Barre latérale
@@ -78,7 +90,9 @@ _HOVER_NAV = "#E3E7EC"
 
 
 class NavItem(QWidget):
-    """One line of the navigation column: icon + label, a blue bar when active."""
+    """One line of the graphite control strip: a lamp, an icon and a label.
+    The active line is pressed into the strip and its orange lamp is lit.
+    Reachable with Tab; Enter or Space opens it."""
 
     clicked = pyqtSignal(int)
 
@@ -88,13 +102,16 @@ class NavItem(QWidget):
         self._icon = icon
         self._active = False
         self._hover = False
+        self._kbd_focus = False  # ring only when reached with the keyboard
 
         self.setFixedHeight(38)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setAccessibleName(label)
 
         row = QHBoxLayout(self)
-        row.setContentsMargins(14, 0, 10, 0)
+        row.setContentsMargins(24, 0, 10, 0)
         row.setSpacing(11)
 
         self._ico = QLabel()
@@ -110,36 +127,41 @@ class NavItem(QWidget):
 
     def set_active(self, v: bool):
         self._active = v
+        self.setAccessibleDescription("Écran affiché" if v else "")
         self._refresh()
 
     def _refresh(self):
-        color = ACCENT if self._active else SUB
+        color = ACCENT if self._active else SIDE_MUTED
         self._ico.setPixmap(glyph(self._icon, color, 19))
         weight = 600 if self._active else 500
-        text = ACCENT if self._active else TEXT2
+        text = "#FFFFFF" if self._active else SIDE_TEXT
         self._lbl.setStyleSheet(
             f"color: {text}; font-size: 13px; font-weight: {weight}; background: transparent;"
         )
         self.update()
 
     def paintEvent(self, e):
-        if not (self._active or self._hover):
-            return
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         rect = QRectF(self.rect()).adjusted(0.5, 1.5, -0.5, -1.5)
         if self._active:
-            p.setPen(QColor(ACCENT_SOFT2))
-            p.setBrush(QColor(ACCENT_SOFT))
-        else:
+            # Pressed into the strip: darker well, shade at the top edge.
+            p.setPen(QColor("#000000"))
+            p.setBrush(QColor(SIDE_ACTIVE))
+            p.drawRoundedRect(rect, 4, 4)
+            p.setPen(QColor(255, 255, 255, 18))
+            p.drawLine(rect.bottomLeft() + QPointF(4, 0.5), rect.bottomRight() + QPointF(-4, 0.5))
+        elif self._hover:
             p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(_HOVER_NAV))
-        p.drawRoundedRect(rect, 6, 6)
-        if self._active:
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(ACCENT))
-            h = 16
-            p.drawRoundedRect(QRectF(3, (self.height() - h) / 2, 3, h), 1.5, 1.5)
+            p.setBrush(QColor(SIDE_HOVER))
+            p.drawRoundedRect(rect, 4, 4)
+        if self._idx >= 0:
+            led = QRectF(5, (self.height() - 12) / 2, 12, 12)
+            paint_led(p, led, "accent" if self._active else "off", glow=self._active)
+        if self.hasFocus() and self._kbd_focus:
+            p.setPen(QColor(ACCENT))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), 4, 4)
         p.end()
 
     def enterEvent(self, e):
@@ -152,6 +174,25 @@ class NavItem(QWidget):
         self.update()
         super().leaveEvent(e)
 
+    def focusInEvent(self, e):
+        self._kbd_focus = e.reason() in (
+            Qt.FocusReason.TabFocusReason,
+            Qt.FocusReason.BacktabFocusReason,
+            Qt.FocusReason.ShortcutFocusReason,
+        )
+        self.update()
+        super().focusInEvent(e)
+
+    def focusOutEvent(self, e):
+        self.update()
+        super().focusOutEvent(e)
+
+    def keyPressEvent(self, e):
+        if e.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+            self.clicked.emit(self._idx)
+            return
+        super().keyPressEvent(e)
+
     def mousePressEvent(self, e):
         if e.button() == Qt.MouseButton.LeftButton:
             self.clicked.emit(self._idx)
@@ -161,6 +202,7 @@ class NavItem(QWidget):
 class Sidebar(QWidget):
     nav_requested = pyqtSignal(int)
     tour_requested = pyqtSignal()
+    appearance_requested = pyqtSignal(QPoint)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -169,7 +211,7 @@ class Sidebar(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setStyleSheet(
             f"QWidget#LuminaSidebar {{ background-color: {SIDEBAR};"
-            f" border-right: 1px solid {LINE}; }}"
+            " border-right: 1px solid #000000; }"
         )
 
         root = QVBoxLayout(self)
@@ -186,9 +228,9 @@ class Sidebar(QWidget):
         name_col = QVBoxLayout()
         name_col.setSpacing(0)
         name = QLabel("Lumina")
-        name.setStyleSheet(f"color: {TEXT}; font-size: 16px; font-weight: 700;")
+        name.setStyleSheet("color: #FFFFFF; font-size: 16px; font-weight: 700;")
         tag = QLabel("Récupération de données")
-        tag.setStyleSheet(f"color: {MUTED}; font-size: 11px;")
+        tag.setStyleSheet(f"color: {SIDE_MUTED}; font-size: 11px;")
         name_col.addWidget(name)
         name_col.addWidget(tag)
         brand.addWidget(logo)
@@ -220,12 +262,30 @@ class Sidebar(QWidget):
         self.tour_item = NavItem("help", "Visite guidée", -1)
         self.tour_item.setToolTip("Revoir la visite de Lumina avec Lumi (F1)")
         self.tour_item.clicked.connect(lambda _idx: self.tour_requested.emit())
+        tour_key = keycap("F1", dark=True)
+        tour_key.setParent(self.tour_item)
+        self.tour_item.layout().addWidget(tour_key)
         root.addWidget(self.tour_item)
+
+        self.appearance_item = NavItem("settings", "Apparence", -1)
+        self.appearance_item.setToolTip("Thème clair ou sombre, animations")
+        self.appearance_item.clicked.connect(
+            lambda _idx: self.appearance_requested.emit(
+                self.appearance_item.mapToGlobal(QPoint(self.appearance_item.width(), 0))
+            )
+        )
+        root.addWidget(self.appearance_item)
+        root.addSpacing(10)
+
+        rule = QFrame()
+        rule.setFixedHeight(1)
+        rule.setStyleSheet(f"background-color: {SIDE_LINE}; border: none;")
+        root.addWidget(rule)
         root.addSpacing(8)
 
         ver = QLabel(DISPLAY_VERSION)
         ver.setContentsMargins(12, 0, 0, 0)
-        ver.setStyleSheet(f"color: {MUTED}; font-size: 11px;")
+        ver.setStyleSheet(f"color: {SIDE_MUTED}; font-size: 11px;")
         root.addWidget(ver)
 
     def _add(self, root: QVBoxLayout, icon: str, label: str, idx: int) -> None:
@@ -239,7 +299,7 @@ class Sidebar(QWidget):
         lbl = QLabel(title.upper())
         lbl.setContentsMargins(14, 0, 0, 6)
         lbl.setStyleSheet(
-            f"color: {MUTED}; font-size: 11px; font-weight: 600; letter-spacing: 0.6px;"
+            f"color: {SIDE_MUTED}; font-size: 10px; font-weight: 700; letter-spacing: 1.2px;"
         )
         return lbl
 
@@ -282,29 +342,40 @@ class _ModeCard(QPushButton):
         if badge:
             b = QLabel(badge)
             b.setStyleSheet(
-                f"color: {ACCENT}; background: {ACCENT_SOFT}; border: 1px solid {ACCENT_SOFT2};"
-                "border-radius: 4px; padding: 1px 6px; font-size: 11px; font-weight: 600;"
+                f"color: {ACCENT_TEXT}; background: {ACCENT_SOFT}; border: 1px solid {ACCENT_SOFT2};"
+                "border-radius: 2px; padding: 1px 6px; font-size: 11px; font-weight: 700;"
             )
             top.addWidget(b)
+        self._led = Led("off", 12)
+        top.addWidget(self._led)
         lay.addLayout(top)
         body = QLabel(desc)
         body.setWordWrap(True)
         body.setStyleSheet(f"color: {SUB}; font-size: 12px;")
         lay.addWidget(body)
         lay.addStretch()
+        self.setAccessibleName(title)
         self.toggled.connect(self._restyle)
         self._restyle(False)
 
     def _restyle(self, on: bool):
-        border = ACCENT if on else LINE
-        bg = ACCENT_SOFT if on else SURFACE
+        # A big key: raised when free, pressed in (and its lamp lit) when chosen.
+        if on:
+            face = f"stop:0 {BTN_PRESSED_TOP}, stop:1 {BTN_PRESSED_BOTTOM}"
+            edges = f"border: 2px solid {ACCENT}; border-bottom: 2px solid {ACCENT};"
+        else:
+            face = f"stop:0 {BTN_TOP}, stop:1 {BTN_BOTTOM}"
+            edges = f"border: 1px solid {BTN_EDGE}; border-bottom: 3px solid {BTN_SHADOW};"
         self.setStyleSheet(
-            f"QPushButton {{ background-color: {bg}; border: {2 if on else 1}px solid {border};"
-            " border-radius: 8px; text-align: left; padding: 0px; }"
-            f"QPushButton:hover {{ border: {2 if on else 1}px solid {ACCENT}; }}"
+            "QPushButton { background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1,"
+            f" {face}); {edges} border-radius: 5px; text-align: left; padding: 0px; }}"
+            f"QPushButton:hover {{ border: {2 if on else 1}px solid {ACCENT};"
+            f" border-bottom: {2 if on else 3}px solid {ACCENT}; }}"
+            f"QPushButton:focus {{ border: 2px solid {ACCENT}; }}"
         )
         self._ico.setPixmap(glyph(self._icon_name, ACCENT if on else SUB, 22))
-        self._title.setStyleSheet(f"color: {TEXT}; font-size: 14px; font-weight: 600;")
+        self._title.setStyleSheet(f"color: {TEXT}; font-size: 14px; font-weight: 700;")
+        self._led.set_state("accent" if on else "off")
 
 
 class _ScanModeDialog(QDialog):
@@ -405,6 +476,7 @@ class MainWindow(QMainWindow):
         self._sidebar = Sidebar()
         self._sidebar.nav_requested.connect(self._on_nav)
         self._sidebar.tour_requested.connect(lambda: self.start_tour(resume=False))
+        self._sidebar.appearance_requested.connect(self._show_appearance_menu)
         body.addWidget(self._sidebar)
 
         self._stack = QStackedWidget()
@@ -419,11 +491,14 @@ class MainWindow(QMainWindow):
         status_bar.setObjectName("LuminaStatus")
         status_bar.setFixedHeight(28)
         status_bar.setStyleSheet(
-            f"QFrame#LuminaStatus {{ background-color: {SURFACE}; border-top: 1px solid {LINE}; }}"
+            f"QFrame#LuminaStatus {{ background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1,"
+            f" stop:0 {SURFACE}, stop:1 {SURFACE_LOW}); border-top: 1px solid {LINE}; }}"
         )
         sb_row = QHBoxLayout(status_bar)
         sb_row.setContentsMargins(14, 0, 14, 0)
-        sb_row.setSpacing(0)
+        sb_row.setSpacing(8)
+        self._status_led = Led("ok", 11)
+        sb_row.addWidget(self._status_led)
         self._status_lbl = QLabel("Prêt")
         self._status_lbl.setStyleSheet(f"color: {SUB}; font-size: 12px;")
         sb_row.addWidget(self._status_lbl)
@@ -452,6 +527,8 @@ class MainWindow(QMainWindow):
         self._tools.scan_image_requested.connect(self._go_scan)
         self._scan.scan_finished.connect(self._go_results)
         self._scan.scan_cancelled.connect(self.show_home)
+        if hasattr(self._scan, "paused_changed"):
+            self._scan.paused_changed.connect(self._on_scan_paused)
         self._results.new_scan_requested.connect(self.show_home)
 
         self._tour = None
@@ -580,7 +657,7 @@ class MainWindow(QMainWindow):
 
     def show_home(self):
         self._sidebar.set_active(IDX_HOME)
-        self._status_lbl.setText("Prêt")
+        self._set_status("Prêt", "ok")
         if self._stack.currentIndex() == IDX_HOME:
             self._home.refresh_disks()
             return
@@ -598,19 +675,123 @@ class MainWindow(QMainWindow):
         disk["scan_mode"] = dlg.chosen_mode()
         self._scan.start_scan(disk)
         self._sidebar.set_active(IDX_SCAN)
-        self._status_lbl.setText(f"Scan en cours : {disk.get('name', 'disque')}")
+        self._set_status(f"Scan en cours : {disk.get('name', 'disque')}", "accent", blink=True)
         self._fade_to(IDX_SCAN)
 
     def _go_results(self, files: list):
         self._results.load_results(files)
         self._sidebar.set_active(IDX_RESULTS)
-        self._status_lbl.setText(f"{len(files)} fichier(s) trouvé(s)")
+        self._set_status(f"{len(files)} fichier(s) trouvé(s)", "ok")
         self._fade_to(IDX_RESULTS)
+
+    # ── Barre d'état ──────────────────────────────────────────────────────────
+
+    def _set_status(self, text: str, led: str = "ok", blink: bool = False) -> None:
+        self._status_lbl.setText(text)
+        self._status_led.set_state(led, blink=blink)
+
+    def _on_scan_paused(self, paused: bool) -> None:
+        if self._scan.is_scanning():
+            self._status_led.set_state("warn" if paused else "accent", blink=not paused)
+
+    # ── Apparence (thème, animations) ─────────────────────────────────────────
+
+    def _show_appearance_menu(self, pos: QPoint) -> None:
+        from app.core.settings import load_settings
+        from app.ui import palette
+
+        settings = load_settings()
+        menu = QMenu(self)
+        menu.setToolTipsVisible(True)
+        theme_menu = menu.addMenu("Thème")
+        current = settings.get("theme", "auto")
+        for key, label in (("auto", "Comme le système"), ("light", "Clair — Aluminium"),
+                           ("dark", "Sombre — Graphite")):
+            act = theme_menu.addAction(label)
+            act.setCheckable(True)
+            act.setChecked(current == key)
+            act.triggered.connect(lambda _c=False, k=key: self._set_theme(k))
+        motion_menu = menu.addMenu("Animations")
+        motion = settings.get("reduce_motion", "auto")
+        for key, label in (("auto", "Comme le système"), ("on", "Réduites"), ("off", "Normales")):
+            act = motion_menu.addAction(label)
+            act.setCheckable(True)
+            act.setChecked(motion == key)
+            act.triggered.connect(lambda _c=False, k=key: self._set_motion(k))
+        menu.addSeparator()
+        info = menu.addAction(
+            f"Thème affiché : {'sombre' if palette.IS_DARK else 'clair'}"
+            + (" · animations réduites" if reduced_motion() else "")
+        )
+        info.setEnabled(False)
+        menu.exec(pos)
+
+    def _save_setting(self, key: str, value: str) -> bool:
+        from app.core.settings import load_settings, save_settings
+
+        settings = load_settings()
+        settings[key] = value
+        try:
+            save_settings(settings)
+        except OSError as exc:
+            QMessageBox.warning(self, "Apparence", f"Réglage non enregistré : {exc}")
+            return False
+        return True
+
+    def _set_motion(self, key: str) -> None:
+        from app.ui import system_prefs
+
+        if self._save_setting("reduce_motion", key):
+            system_prefs.refresh()
+
+    def _set_theme(self, key: str) -> None:
+        from app.ui import palette
+        from app.ui.system_prefs import resolve_theme
+
+        if not self._save_setting("theme", key):
+            return
+        if resolve_theme(key) == palette.THEME:
+            return
+        if self._scan.is_scanning():
+            QMessageBox.information(
+                self,
+                "Apparence",
+                "Le nouveau thème sera appliqué au prochain démarrage de Lumina.",
+            )
+            return
+        box = QMessageBox(self)
+        box.setWindowTitle("Apparence")
+        box.setText("Le nouveau thème s'applique au redémarrage de Lumina.")
+        restart = box.addButton("Redémarrer maintenant", QMessageBox.ButtonRole.AcceptRole)
+        later = box.addButton("Plus tard", QMessageBox.ButtonRole.RejectRole)
+        later.setAutoDefault(False)
+        box.exec()
+        if box.clickedButton() is restart:
+            self._restart()
+
+    def _restart(self) -> None:
+        import sys
+
+        from PyQt6.QtCore import QProcess
+
+        if getattr(sys, "frozen", False):
+            program, args = sys.executable, sys.argv[1:]
+        else:
+            program, args = sys.executable, list(sys.argv)
+        if QProcess.startDetached(program, args)[0]:
+            QApplication.instance().quit()
 
     # ── Transition de fondu ───────────────────────────────────────────────────
 
     def _fade_to(self, idx: int):
         if self._stack.currentIndex() == idx and self._stack.graphicsEffect() is None:
+            return
+
+        if reduced_motion():
+            # No fade: switch at once (and drop a transition still running).
+            self._fade_gen += 1
+            self._stack.setGraphicsEffect(None)
+            self._stack.setCurrentIndex(idx)
             return
 
         # A new transition can start while the previous one still runs (a scan

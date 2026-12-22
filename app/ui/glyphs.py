@@ -317,3 +317,21 @@ def _help(p: QPainter) -> None:
     path.cubicTo(14.9, 11.8, 12, 11.9, 12, 14.2)
     p.drawPath(path)
     _dot(p, 12, 17, 1.15)
+
+
+@_icon("settings")
+def _settings(p: QPainter) -> None:
+    # A control knob: graduated ring, the knob, its index line.
+    p.drawEllipse(QPointF(12, 12), 5.6, 5.6)
+    p.drawLine(QPointF(12, 12), QPointF(14.6, 8.9))
+    for k in range(7):
+        ang = math.radians(225 - k * 45)
+        p.drawLine(
+            QPointF(12 + math.cos(ang) * 8.4, 12 - math.sin(ang) * 8.4),
+            QPointF(12 + math.cos(ang) * 10.0, 12 - math.sin(ang) * 10.0),
+        )
+
+
+@_icon("stop")
+def _stop(p: QPainter) -> None:
+    p.drawRoundedRect(QRectF(6.5, 6.5, 11, 11), 1.5, 1.5)

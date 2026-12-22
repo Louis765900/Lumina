@@ -21,7 +21,8 @@ from PyQt6.QtWidgets import (
 )
 
 from app.ui.disk_refresh import DiskListWorker
-from app.ui.palette import ERR, LINE, OK, SUB, SURFACE2, TEXT, WARN
+from app.ui.palette import ERR, OK, SUB, TEXT, WARN
+from app.ui.titanium import console_qss, mono_font
 from app.ui.widgets import PAGE_MARGIN, Card, PageHeader, icon_tile, muted, section_title
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -208,14 +209,9 @@ class RepairScreen(QWidget):
         self._console = QTextEdit()
         self._console.setReadOnly(True)
         self._console.setMinimumHeight(220)
-        self._console.setStyleSheet(
-            "QTextEdit {"
-            f"  background-color: {SURFACE2}; color: {TEXT};"
-            f"  border: 1px solid {LINE}; border-radius: 8px; padding: 8px;"
-            "  font-family: 'Cascadia Mono', 'Consolas', 'Menlo', 'DejaVu Sans Mono', monospace;"
-            "  font-size: 12px;"
-            "}"
-        )
+        # A carbon read-out screen, the same in both themes.
+        self._console.setFont(mono_font(12))
+        self._console.setStyleSheet(console_qss())
         self._console.setPlaceholderText(
             "Choisissez un volume, puis lancez un outil : le résultat s'affichera ici."
         )

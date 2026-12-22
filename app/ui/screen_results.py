@@ -40,7 +40,6 @@ from PyQt6.QtWidgets import (
     QLineEdit,
     QMenu,
     QMessageBox,
-    QProgressBar,
     QProgressDialog,
     QPushButton,
     QScrollArea,
@@ -63,18 +62,26 @@ from app.modules.search_filters import FilterCriteria, apply_filters
 from app.ui.glyphs import glyph
 from app.ui.palette import (
     ACCENT,
+    ACCENT_ON,
     ACCENT_SOFT,
-    ACCENT_SOFT2,
+    ACCENT_TEXT,
     HOVER,
+    LED_OK,
+    LED_WARN,
     LINE,
+    LINE2,
     MUTED,
     OK,
+    OK_BG,
     SUB,
     SURFACE,
     TEXT,
+    TOOLTIP_BG,
+    TOOLTIP_TEXT,
     WARN,
     WARN_BG,
 )
+from app.ui.titanium import SegmentedBar, ToggleSwitch, led_icon
 from app.ui.widgets import PAGE_MARGIN, PageHeader, badge, section_title
 
 _HISTORY_PATH = os.path.join(app_dir(), "logs", "history.json")
@@ -121,7 +128,11 @@ def _kind_glyph(ftype: str) -> str:
 
 
 def _integrity_color(pct: int) -> str:
-    return OK if pct >= 90 else (ACCENT if pct >= 60 else WARN)
+    return OK if pct >= 90 else (ACCENT_TEXT if pct >= 60 else WARN)
+
+
+def _integrity_led(pct: int) -> str:
+    return LED_OK if pct >= 90 else (ACCENT if pct >= 60 else LED_WARN)
 
 
 def _normalize(text: str) -> str:
@@ -208,7 +219,7 @@ class FileThumb(QWidget):
         y = self._PIC_H - 26
         x = 8
         if _from_filesystem(info):
-            fs_tag = self._chip(info.get("fs", "MFT"), TEXT, "rgba(255,255,255,0.92)")
+            fs_tag = self._chip(info.get("fs", "MFT"), TOOLTIP_TEXT, TOOLTIP_BG)
             fs_tag.setToolTip("Nom d'origine récupéré depuis le système de fichiers")
             fs_tag.move(x, y)
             x += fs_tag.width() + 4
@@ -217,15 +228,15 @@ class FileThumb(QWidget):
             del_tag.setToolTip("Fichier supprimé — son entrée est toujours lisible")
             del_tag.move(x, y)
         elif _from_filesystem(info):
-            act_tag = self._chip("Présent", OK, "#E7F6EC")
+            act_tag = self._chip("Présent", OK, OK_BG)
             act_tag.setToolTip("Fichier toujours présent sur le disque")
             act_tag.move(x, y)
 
     def _chip(self, text: str, fg: str, bg: str) -> QLabel:
         lbl = QLabel(text, self._thumb)
         lbl.setStyleSheet(
-            f"color: {fg}; background-color: {bg}; border-radius: 4px;"
-            "padding: 1px 6px; font-size: 10px; font-weight: 600;"
+            f"color: {fg}; background-color: {bg}; border-radius: 2px;"
+            "padding: 1px 6px; font-size: 10px; font-weight: 700;"
         )
         lbl.adjustSize()
         return lbl
@@ -235,18 +246,18 @@ class FileThumb(QWidget):
             self.setStyleSheet(
                 "QWidget#FileThumb {"
                 f"  background-color: {ACCENT_SOFT};"
-                f"  border: 1px solid {ACCENT};"
-                "  border-radius: 8px;"
+                f"  border: 2px solid {ACCENT};"
+                "  border-radius: 4px;"
                 "}"
             )
         else:
             self.setStyleSheet(
                 "QWidget#FileThumb {"
                 f"  background-color: {SURFACE};"
-                f"  border: 1px solid {LINE};"
-                "  border-radius: 8px;"
+                f"  border: 1px solid {LINE}; border-bottom: 1px solid {LINE2};"
+                "  border-radius: 4px;"
                 "}"
-                f"QWidget#FileThumb:hover {{ border: 1px solid {ACCENT_SOFT2}; }}"
+                f"QWidget#FileThumb:hover {{ border: 1px solid {ACCENT}; }}"
             )
 
     def _on_check(self, state):
@@ -631,16 +642,14 @@ class _FileDetailPanel(QWidget):
         int_lbl = QLabel("Intégrité estimée")
         int_lbl.setStyleSheet(f"color: {SUB}; font-size: 12px;")
         self._int_pct_lbl = QLabel("-")
-        self._int_pct_lbl.setStyleSheet(f"color: {ACCENT}; font-size: 12px; font-weight: 600;")
+        self._int_pct_lbl.setStyleSheet(f"color: {ACCENT_TEXT}; font-size: 12px; font-weight: 600;")
         int_row.addWidget(int_lbl, stretch=1)
         int_row.addWidget(self._int_pct_lbl)
         root.addLayout(int_row)
         root.addSpacing(6)
 
-        self._int_bar = QProgressBar()
-        self._int_bar.setFixedHeight(6)
-        self._int_bar.setTextVisible(False)
-        self._int_bar.setRange(0, 100)
+        self._int_bar = SegmentedBar(0.0, ACCENT, 8)
+        self._int_bar.setAccessibleName("Intégrité estimée")
         root.addWidget(self._int_bar)
         root.addStretch()
         root = outer
@@ -648,7 +657,7 @@ class _FileDetailPanel(QWidget):
         # ── Bouton Recuperer ──────────────────────────────────────────────────
         self._recover_btn = QPushButton("Récupérer ce fichier")
         self._recover_btn.setProperty("primary", True)
-        self._recover_btn.setIcon(QIcon(glyph("download", "#FFFFFF", 16)))
+        self._recover_btn.setIcon(QIcon(glyph("download", ACCENT_ON, 16)))
         self._recover_btn.setMinimumHeight(34)
         self._recover_btn.clicked.connect(lambda: self.recover_requested.emit(self._info))
         root.addWidget(self._recover_btn)
@@ -726,11 +735,8 @@ class _FileDetailPanel(QWidget):
         self._int_pct_lbl.setText(f"{integrity} %  ·  {int_text}")
         int_col = _integrity_color(integrity)
         self._int_pct_lbl.setStyleSheet(f"color: {int_col}; font-size: 12px; font-weight: 600;")
-        self._int_bar.setValue(integrity)
-        self._int_bar.setStyleSheet(
-            "QProgressBar { background-color: #E7EAEE; border: none; border-radius: 3px; }"
-            f"QProgressBar::chunk {{ background-color: {int_col}; border-radius: 3px; }}"
-        )
+        self._int_bar.set_fraction(integrity / 100)
+        self._int_bar.set_color(_integrity_led(integrity))
         self.show()
 
 
@@ -817,7 +823,7 @@ class ResultsScreen(QWidget):
         self._filter_btns: dict[str, QPushButton] = {}
         for label in ("Tous", "Images", "Vidéos", "Audio", "Documents", "Archives", "Autres"):
             btn = QPushButton(label)
-            btn.setFixedHeight(40)
+            btn.setFixedHeight(34)
             btn.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
             btn.clicked.connect(lambda _, lbl=label: self._set_filter(lbl))
             self._filter_btns[label] = btn
@@ -917,7 +923,7 @@ class ResultsScreen(QWidget):
         self._sel_all_btn.clicked.connect(self._select_all)
         ab.addWidget(self._sel_all_btn)
 
-        self._sys_toggle = QCheckBox("Masquer les fichiers système")
+        self._sys_toggle = ToggleSwitch("Masquer les fichiers système")
         self._sys_toggle.setToolTip("Masquer les fichiers système (EXE, DLL, SYS, TMP…)")
         self._sys_toggle.toggled.connect(self._on_sys_toggle)
         ab.addSpacing(6)
@@ -934,7 +940,7 @@ class ResultsScreen(QWidget):
 
         self._recover_btn = QPushButton("Récupérer")
         self._recover_btn.setProperty("primary", True)
-        self._recover_btn.setIcon(QIcon(glyph("download", "#FFFFFF", 16)))
+        self._recover_btn.setIcon(QIcon(glyph("download", ACCENT_ON, 16)))
         self._recover_btn.setMinimumWidth(150)
         self._recover_btn.setMinimumHeight(34)
         self._recover_btn.clicked.connect(self._on_recover)
@@ -1051,18 +1057,17 @@ class ResultsScreen(QWidget):
         self._arrange_filter_bar()
 
     def _update_filter_styles(self):
+        # Filter keys: the active one is pressed in and its lamp lit.
         for label, btn in self._filter_btns.items():
             active = label == self._active_filter
-            color = ACCENT if active else SUB
-            line = ACCENT if active else "transparent"
-            weight = 600 if active else 500
+            if btn.icon().isNull():
+                btn.setIcon(led_icon())
+                btn.setCheckable(True)
+                btn.setAccessibleName(f"Filtre {label}")
+            btn.setChecked(active)
+            weight = 700 if active else 500
             btn.setStyleSheet(
-                "QPushButton {"
-                f"  background: transparent; color: {color}; border: none;"
-                f"  border-bottom: 2px solid {line}; border-radius: 0px;"
-                f"  padding: 0 10px; font-size: 13px; font-weight: {weight};"
-                "}"
-                f"QPushButton:hover {{ color: {TEXT if not active else ACCENT}; }}"
+                f"QPushButton {{ padding: 0px 11px; font-size: 13px; font-weight: {weight}; }}"
             )
 
     def _filtered_files(self) -> list[dict]:

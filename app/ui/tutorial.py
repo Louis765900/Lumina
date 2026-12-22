@@ -36,7 +36,8 @@ from PyQt6.QtGui import QColor, QKeySequence, QPainter, QPainterPath, QPen, QPix
 from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QLayout, QPushButton, QVBoxLayout, QWidget
 
 from app.core.settings import load_settings, save_settings
-from app.ui.palette import ACCENT, LINE, MUTED, SURFACE, TEXT, TEXT2
+from app.ui.palette import ACCENT, ACCENT_TEXT, DIM, IS_DARK, LINE, MUTED, SURFACE, TEXT, TEXT2
+from app.ui.system_prefs import reduced_motion
 
 if TYPE_CHECKING:
     from app.ui.main_window import MainWindow
@@ -49,8 +50,9 @@ ILLUSTRATIONS = ("bonjour", "support", "partitions", "protection", "analyse", "p
 # Screen indices, as in main_window (not imported: main_window imports us).
 _HOME, _RESULTS, _SD, _PARTITIONS, _TOOLS = 0, 2, 3, 4, 6
 
-_DIM = QColor(9, 36, 75, 46)  # the window behind the tour
-_HALO = QColor(255, 255, 255, 150)  # light rim around the circled element
+_DIM = QColor(DIM)  # the window behind the tour
+_DIM.setAlpha(140 if IS_DARK else 92)
+_HALO = QColor(255, 255, 255, 60 if IS_DARK else 150)  # light rim around the circled element
 _CARD_W = 600  # speech card width at full size
 _MARGIN = 20  # card and preview distance to the edges
 _GAP = 16  # distance between card and element
@@ -213,7 +215,7 @@ def _shadow(p: QPainter, rect: QRectF, radius: float) -> None:
     """Soft drop shadow: a few widening, fading rounded rectangles."""
     p.setPen(Qt.PenStyle.NoPen)
     for i in range(10, 0, -1):
-        p.setBrush(QColor(15, 50, 99, 5))
+        p.setBrush(QColor(0, 0, 0, 9 if IS_DARK else 5))
         r = rect.adjusted(-i, -i + 6, i, i + 6)
         p.drawRoundedRect(r, radius + i, radius + i)
 
@@ -278,7 +280,7 @@ class _LumiCard(QFrame):
         self.setObjectName("LumiCard")
         self.setStyleSheet(
             f"QFrame#LumiCard {{ background-color: {SURFACE}; border: 1px solid {LINE};"
-            " border-radius: 12px; }"
+            f" border-top: 3px solid {ACCENT}; border-radius: 6px; }}"
         )
         row = QHBoxLayout(self)
         row.setContentsMargins(16, 18, 22, 16)
@@ -291,7 +293,7 @@ class _LumiCard(QFrame):
         col = QVBoxLayout()
         col.setSpacing(6)
         self.kicker = QLabel()
-        self.kicker.setStyleSheet(f"color: {ACCENT}; font-size: 12px; font-weight: 700;")
+        self.kicker.setStyleSheet(f"color: {ACCENT_TEXT}; font-size: 12px; font-weight: 700;")
         self.title = QLabel()
         self.title.setWordWrap(True)
         self.title.setStyleSheet(f"color: {TEXT}; font-size: 20px; font-weight: 700;")
@@ -449,7 +451,7 @@ class TourOverlay(QWidget):
         self._preview = self._grab_preview() if step.preview else None
         self._ring_from = QRectF(self._ring)
         self._relayout(force=True)
-        if animate and not self._ring_from.isNull():
+        if animate and not self._ring_from.isNull() and not reduced_motion():
             self._anim.stop()
             self._anim.start()
         else:

@@ -21,7 +21,8 @@ from PyQt6.QtWidgets import (
 
 from app.core.settings import load_settings, save_settings, validate_settings
 from app.ui.icons import app_icon
-from app.ui.palette import ACCENT, SUB, TEXT, WARN, WARN_BG
+from app.ui.palette import ACCENT_TEXT, LED_WARN, SUB, TEXT, WARN, WARN_BG, WARN_LINE
+from app.ui.titanium import ToggleSwitch
 from app.ui.widgets import Card, icon_tile
 
 
@@ -59,7 +60,7 @@ class SetupWizard(QDialog):
         subtitle.setWordWrap(True)
         subtitle.setStyleSheet(f"color: {SUB}; font-size: 13px;")
         slogan = QLabel("Gratuit jusqu\u2019au dernier fichier.")
-        slogan.setStyleSheet(f"color: {ACCENT}; font-size: 13px; font-weight: 600;")
+        slogan.setStyleSheet(f"color: {ACCENT_TEXT}; font-size: 13px; font-weight: 600;")
         head_col.addWidget(title)
         head_col.addWidget(slogan)
         head_col.addSpacing(2)
@@ -102,7 +103,7 @@ class SetupWizard(QDialog):
         layout.addWidget(self.engine_combo)
         layout.addSpacing(12)
 
-        self.prefer_image_check = QCheckBox(
+        self.prefer_image_check = ToggleSwitch(
             "Proposer une image disque avant un scan complet"
         )
         self.prefer_image_check.setChecked(bool(self._initial["prefer_image_first"]))
@@ -114,13 +115,13 @@ class SetupWizard(QDialog):
         warn_box.setObjectName("SetupWarning")
         warn_box.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         warn_box.setStyleSheet(
-            f"QWidget#SetupWarning {{ background-color: {WARN_BG}; border: 1px solid #F3D9AE;"
-            "border-radius: 8px; }"
+            f"QWidget#SetupWarning {{ background-color: {WARN_BG}; border: 1px solid {WARN_LINE};"
+            f" border-left: 4px solid {LED_WARN}; border-radius: 4px; }}"
         )
         warn_lay = QHBoxLayout(warn_box)
         warn_lay.setContentsMargins(14, 12, 14, 12)
         warn_lay.setSpacing(12)
-        warn_lay.addWidget(icon_tile("shield", 32, WARN, "#FDEBCB"), alignment=Qt.AlignmentFlag.AlignTop)
+        warn_lay.addWidget(icon_tile("shield", 32, WARN), alignment=Qt.AlignmentFlag.AlignTop)
         disclaimer = QLabel(
             f"<b style='color:{TEXT}'>À savoir avant de commencer</b><br>"
             "• N'enregistrez jamais les fichiers récupérés sur le disque que vous analysez.<br>"

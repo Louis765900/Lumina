@@ -12,7 +12,7 @@ if not os.path.exists(_rust_helper):
     )
 _extra_binaries = [(_rust_helper, 'native/lumina_scan')]
 
-_extra_datas = [('app/ui/styles.qss', 'app/ui'), ('app/ui/assets', 'app/ui/assets')]
+_extra_datas = [('app/ui/styles.qss', 'app/ui'), ('app/ui/assets', 'app/ui/assets'), ('LICENSE', '.'), ('THIRD_PARTY_NOTICES.md', '.')]
 
 
 def _version_resource():

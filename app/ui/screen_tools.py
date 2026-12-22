@@ -24,7 +24,8 @@ from PyQt6.QtWidgets import (
 from app.core.platform import app_dir
 from app.core.recovery import ensure_lumina_log
 from app.modules import is_module_enabled
-from app.ui.palette import ERR, LINE, MUTED, OK, SUB, SURFACE2, TEXT, WARN
+from app.ui.palette import ERR, MUTED, OK, SUB, SURFACE2, TEXT, WARN
+from app.ui.titanium import plate_qss
 from app.ui.widgets import PAGE_MARGIN, Card, PageHeader, badge, icon_tile
 
 _TOOL_ICONS = {
@@ -347,13 +348,7 @@ class _ToolCard(QFrame):
     ):
         super().__init__(parent)
         self.setObjectName("ToolCard")
-        self.setStyleSheet(
-            "QFrame#ToolCard {"
-            "  background-color: #FFFFFF;"
-            f"  border: 1px solid {LINE};"
-            "  border-radius: 8px;"
-            "}"
-        )
+        self.setStyleSheet(plate_qss("ToolCard"))
 
         lay = QHBoxLayout(self)
         lay.setContentsMargins(16, 14, 16, 14)

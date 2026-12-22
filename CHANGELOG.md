@@ -8,6 +8,22 @@ numéros de version suivent [Semantic Versioning](https://semver.org/lang/fr/).
 
 ### Ajouté
 
+- Nouvelle interface « Titanium », inspirée des instruments de précision :
+  touches en relief qui s'enfoncent, interrupteurs à témoin lumineux, voyants
+  (vert prêt, orange en cours, ambre en pause, rouge erreur), jauge graduée à
+  chiffres 7 segments pendant l'analyse, barres segmentées pour la progression
+  et l'occupation des disques. Les jauges n'affichent que les vraies valeurs.
+- Thème clair (Aluminium) et thème sombre (Graphite). Par défaut Lumina suit
+  le réglage du système ; « Apparence » en bas de la barre latérale permet de
+  choisir.
+- Animations réduites : Lumina suit le réglage d'accessibilité de Windows, macOS
+  ou Linux (pas de fondu, pas de clignotement). Réglable aussi dans « Apparence ».
+- Navigation au clavier dans la barre latérale et sur les cartes de disque
+  (Tab, Entrée, Espace) ; un contour n'apparaît qu'en navigation au clavier.
+- Galerie de design hors connexion (`docs/design/titanium-gallery.html`) :
+  tableau comparatif des références étudiées, avant / après de chaque écran.
+- `THIRD_PARTY_NOTICES.md` : police DSEG7 (licence OFL, jointe à l'application)
+  et auteurs des composants qui ont inspiré l'interface.
 - Lumi, la mascotte de Lumina, et une visite guidée en six étapes : choisir le
   disque, cartes SD et clés USB, partitions, copie du disque, scan rapide ou
   complet, récupération sans écraser l'original. Elle se lance seule au premier

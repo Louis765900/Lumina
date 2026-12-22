@@ -38,7 +38,8 @@ from app.core.repair.mp4_repair import (
     diagnose_mp4,
     repair_mp4,
 )
-from app.ui.palette import ERR, LINE, OK, SUB, SURFACE2, TEXT
+from app.ui.palette import ERR, OK, SUB, TEXT
+from app.ui.titanium import console_qss, mono_font
 from app.ui.widgets import Card, icon_tile
 
 _log = logging.getLogger("lumina.recovery")
@@ -151,14 +152,9 @@ class RepairDialog(QDialog):
         root.addWidget(report_title)
         self._report = QTextEdit()
         self._report.setReadOnly(True)
-        self._report.setStyleSheet(
-            "QTextEdit {"
-            f"  background-color: {SURFACE2}; color: {TEXT};"
-            f"  border: 1px solid {LINE}; border-radius: 8px; padding: 8px;"
-            "  font-family: 'Cascadia Mono', 'Consolas', 'Menlo', 'DejaVu Sans Mono', monospace;"
-            "  font-size: 12px;"
-            "}"
-        )
+        # A carbon read-out screen, the same in both themes.
+        self._report.setFont(mono_font(12))
+        self._report.setStyleSheet(console_qss())
         self._report.setPlaceholderText(
             "Le résultat de l'analyse s'affichera ici."
         )

@@ -10,8 +10,8 @@ import time
 from collections import deque
 from pathlib import Path
 
-from PyQt6.QtCore import QRectF, QSize, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QBrush, QColor, QIcon, QPainter
+from PyQt6.QtCore import QSize, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QBrush, QColor, QIcon
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QHBoxLayout,
@@ -33,9 +33,13 @@ from app.ui.palette import (
     ACCENT,
     ACCENT_SOFT,
     ACCENT_SOFT2,
+    ACCENT_TEXT,
     HOVER,
+    LED_WARN,
     LINE,
+    LINE2,
     MUTED,
+    NEUTRAL_BG,
     OK,
     OK_BG,
     SUB,
@@ -44,6 +48,7 @@ from app.ui.palette import (
     WARN,
     WARN_BG,
 )
+from app.ui.titanium import Led, RingGauge, SegmentedBar
 from app.ui.widgets import PAGE_MARGIN, Card, PageHeader, muted, section_title
 from app.workers.scan_worker import ScanWorker
 
@@ -76,35 +81,20 @@ def _category_of(ext: str) -> str:
 #  Barre de progression
 # ═══════════════════════════════════════════════════════════════════════════════
 
-class _ProgressBar(QWidget):
-    """Barre fine et arrondie ; orange quand le scan est en pause."""
+class _ProgressBar(SegmentedBar):
+    """Row of lamps lit with the real progress; amber while the scan is paused."""
 
     def __init__(self, parent=None):
-        super().__init__(parent)
-        self._value   = 0
-        self._paused  = False
-        self.setFixedHeight(8)
+        super().__init__(0.0, ACCENT, 10, parent)
+        self._value = 0
+        self.setAccessibleName("Progression de l'analyse")
 
     def set_value(self, v: int):
         self._value = max(0, min(100, v))
-        self.update()
+        self.set_fraction(self._value / 100)
 
     def set_paused(self, v: bool):
-        self._paused = v
-        self.update()
-
-    def paintEvent(self, _):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setPen(Qt.PenStyle.NoPen)
-        r = QRectF(self.rect())
-        p.setBrush(QColor("#E7EAEE"))
-        p.drawRoundedRect(r, 4, 4)
-        if self._value > 0:
-            p.setBrush(QColor(WARN if self._paused else ACCENT))
-            w = max(8.0, r.width() * self._value / 100)
-            p.drawRoundedRect(QRectF(0, 0, w, r.height()), 4, 4)
-        p.end()
+        self.set_color(LED_WARN if v else ACCENT)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -118,6 +108,7 @@ _log = logging.getLogger("lumina.recovery")
 class ScanScreen(QWidget):
     scan_finished  = pyqtSignal(list)
     scan_cancelled = pyqtSignal()
+    paused_changed = pyqtSignal(bool)
     _MAX_LOG_ROWS = 800
 
     def __init__(self, parent=None):
@@ -161,7 +152,9 @@ class ScanScreen(QWidget):
         self._pause_btn.clicked.connect(self._on_pause)
         header.add_action(self._pause_btn)
         self._cancel_btn = QPushButton("Annuler")
-        self._cancel_btn.setMinimumWidth(96)
+        self._cancel_btn.setIcon(QIcon(glyph("stop", TEXT, 16)))
+        self._cancel_btn.setToolTip("Arrêter l'analyse")
+        self._cancel_btn.setMinimumWidth(110)
         self._cancel_btn.clicked.connect(self._on_cancel)
         header.add_action(self._cancel_btn)
         root.addWidget(header)
@@ -177,25 +170,40 @@ class ScanScreen(QWidget):
         prog_lay.setContentsMargins(20, 16, 20, 16)
         prog_lay.setSpacing(12)
 
-        top = QHBoxLayout()
-        top.setSpacing(16)
+        # The dial and the lamps show only the percentage the worker reports.
+        dial_row = QHBoxLayout()
+        dial_row.setSpacing(22)
+        self._gauge = RingGauge(148)
+        self._gauge.set_caption("Analyse")
+        dial_row.addWidget(self._gauge, alignment=Qt.AlignmentFlag.AlignVCenter)
+        right = QVBoxLayout()
+        right.setSpacing(10)
+        dial_row.addLayout(right, stretch=1)
+        prog_lay.addLayout(dial_row)
+
+        # Kept for scripts and accessibility: the same figure as text.
         self._pct_lbl = QLabel("0%")
-        self._pct_lbl.setMinimumWidth(84)
-        self._pct_lbl.setStyleSheet(f"color: {TEXT}; font-size: 30px; font-weight: 600;")
-        top.addWidget(self._pct_lbl, alignment=Qt.AlignmentFlag.AlignVCenter)
+        self._pct_lbl.hide()
+
+        top = QHBoxLayout()
+        top.setSpacing(10)
+        self._state_led = Led("accent", 12)
+        top.addWidget(self._state_led, alignment=Qt.AlignmentFlag.AlignVCenter)
         status_col = QVBoxLayout()
         status_col.setSpacing(2)
         self._status_lbl = QLabel("Initialisation…")
-        self._status_lbl.setStyleSheet(f"color: {TEXT}; font-size: 13px; font-weight: 600;")
+        self._status_lbl.setStyleSheet(f"color: {TEXT}; font-size: 14px; font-weight: 600;")
+        self._status_lbl.setWordWrap(True)
         self._eta_lbl = QLabel("")
         self._eta_lbl.setStyleSheet(f"color: {SUB}; font-size: 12px;")
         status_col.addWidget(self._status_lbl)
         status_col.addWidget(self._eta_lbl)
         top.addLayout(status_col, stretch=1)
-        prog_lay.addLayout(top)
+        right.addStretch()
+        right.addLayout(top)
 
         self._prog_bar = _ProgressBar()
-        prog_lay.addWidget(self._prog_bar)
+        right.addWidget(self._prog_bar)
 
         stats_row = QHBoxLayout()
         stats_row.setSpacing(8)
@@ -215,7 +223,8 @@ class ScanScreen(QWidget):
         stats_row.addWidget(self._speed_lbl)
         stats_row.addWidget(self._bad_lbl)
         stats_row.addStretch()
-        prog_lay.addLayout(stats_row)
+        right.addLayout(stats_row)
+        right.addStretch()
         body.addWidget(prog_card)
 
         # ── Bouton "Lancer le scan complet" ────────────────────────────────────
@@ -270,7 +279,7 @@ class ScanScreen(QWidget):
             "QTableWidget {"
             f"  background-color: {SURFACE}; border: none;"
             f"  border-top: 1px solid {LINE};"
-            "  border-bottom-left-radius: 8px; border-bottom-right-radius: 8px;"
+            "  border-bottom-left-radius: 4px; border-bottom-right-radius: 4px;"
             "}"
             "QTableWidget::item {"
             f"  border: none; border-bottom: 1px solid {HOVER}; padding: 0 10px;"
@@ -309,24 +318,25 @@ class ScanScreen(QWidget):
         if warn:
             color, bg = WARN, WARN_BG
         elif strong:
-            color, bg = ACCENT, ACCENT_SOFT
+            color, bg = ACCENT_TEXT, ACCENT_SOFT
         else:
-            color, bg = SUB, HOVER
+            color, bg = SUB, NEUTRAL_BG
         weight = "600" if strong or warn else "500"
         return (
             f"color: {color}; background-color: {bg};"
-            "border-radius: 6px; padding: 5px 10px;"
+            "border-radius: 3px; padding: 5px 10px;"
             f"font-size: 12px; font-weight: {weight};"
         )
 
     @staticmethod
     def _category_style(*, active: bool) -> str:
-        color = ACCENT if active else MUTED
+        color = ACCENT_TEXT if active else MUTED
         bg = ACCENT_SOFT if active else SURFACE
-        border = ACCENT_SOFT2 if active else LINE
+        border = ACCENT_SOFT2 if active else LINE2
         return (
             f"color: {color}; background-color: {bg};"
-            f"border: 1px solid {border}; border-radius: 6px;"
+            f"border: 1px solid {border}; border-left: 3px solid {ACCENT if active else LINE2};"
+            " border-radius: 3px;"
             "padding: 5px 10px; font-size: 12px; font-weight: 500;"
         )
 
@@ -365,6 +375,10 @@ class ScanScreen(QWidget):
         self._prog_bar.set_value(0)
         self._prog_bar.set_paused(False)
         self._pct_lbl.setText("0%")
+        self._gauge.set_value(0)
+        self._gauge.set_state("run")
+        self._gauge.set_caption("Analyse")
+        self._state_led.set_state("accent", blink=True)
 
         self._status_lbl.setText("Initialisation…")
         self._counter_lbl.setText("0 fichier détecté")
@@ -462,6 +476,7 @@ class ScanScreen(QWidget):
     def _on_progress(self, pct: int):
         self._prog_bar.set_value(pct)
         self._pct_lbl.setText(f"{pct}%")
+        self._gauge.set_value(pct)
         self._update_eta(pct)
 
     def _on_status(self, text: str):
@@ -599,7 +614,7 @@ class ScanScreen(QWidget):
         if integrity >= 75:
             return "Bon", OK, OK_BG
         if integrity >= 60:
-            return "Partiel", ACCENT, ACCENT_SOFT
+            return "Partiel", ACCENT_TEXT, ACCENT_SOFT
         return "Fragile", WARN, WARN_BG
 
     def _on_finished(self, files: list):
@@ -607,6 +622,10 @@ class ScanScreen(QWidget):
         self._elapsed_timer.stop()
         self._prog_bar.set_value(100)
         self._pct_lbl.setText("100%")
+        self._gauge.set_value(100)
+        self._gauge.set_state("done")
+        self._gauge.set_caption("Terminé")
+        self._state_led.set_state("ok")
         self._cancel_btn.setEnabled(False)
         self._pause_btn.setEnabled(False)
         if not self._had_error:
@@ -619,6 +638,9 @@ class ScanScreen(QWidget):
         self._elapsed_timer.stop()
         self._status_lbl.setText(f"Erreur : {msg}")
         self._title.setText("Erreur d'analyse")
+        self._gauge.set_state("error")
+        self._gauge.set_caption("Erreur")
+        self._state_led.set_state("err")
         self._eta_lbl.setText("")
         self._cancel_btn.setEnabled(False)
         self._pause_btn.setEnabled(False)
@@ -631,12 +653,20 @@ class ScanScreen(QWidget):
         if self._worker.is_paused():
             self._worker.resume()
             self._prog_bar.set_paused(False)
+            self._gauge.set_state("run")
+            self._gauge.set_caption("Analyse")
+            self._state_led.set_state("accent", blink=True)
+            self.paused_changed.emit(False)
             self._pause_btn.setText("Pause")
             self._pause_btn.setIcon(QIcon(glyph("pause", TEXT, 16)))
             self._elapsed_timer.start()
         else:
             self._worker.pause()
             self._prog_bar.set_paused(True)
+            self._gauge.set_state("pause")
+            self._gauge.set_caption("En pause")
+            self._state_led.set_state("warn")
+            self.paused_changed.emit(True)
             self._pause_btn.setText("Reprendre")
             self._pause_btn.setIcon(QIcon(glyph("play", TEXT, 16)))
             self._elapsed_timer.stop()
@@ -649,6 +679,7 @@ class ScanScreen(QWidget):
     def _on_cancel(self):
         self._elapsed_timer.stop()
         self._prog_bar.set_paused(False)
+        self._state_led.set_state("off")
         self._eta_lbl.setText("")
         if self._worker:
             self._detach_worker(self._worker)

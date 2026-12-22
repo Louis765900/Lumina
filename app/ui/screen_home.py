@@ -22,7 +22,8 @@ from PyQt6.QtWidgets import (
 from app.core.platform import app_dir
 from app.ui.disk_refresh import DiskListWorker
 from app.ui.glyphs import glyph
-from app.ui.palette import ACCENT, ERR, LINE, MUTED, SUB, SURFACE, TEXT, WARN
+from app.ui.palette import HOVER, LINE, MUTED, SUB, TEXT, WARN
+from app.ui.titanium import Led, plate_qss
 from app.ui.widgets import (
     PAGE_MARGIN,
     Card,
@@ -100,11 +101,10 @@ class DiskCard(QFrame):
         self.setObjectName("DiskCard")
         self.setFixedSize(self.W, self.H)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setStyleSheet(
-            f"QFrame#DiskCard {{ background-color: {SURFACE}; border: 1px solid {LINE};"
-            " border-radius: 8px; }"
-            f"QFrame#DiskCard:hover {{ border: 1px solid {ACCENT}; }}"
-        )
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setStyleSheet(plate_qss("DiskCard", hover=True))
+        self.setAccessibleName(disk.get("name", "Disque"))
+        self.setAccessibleDescription("Entrée : analyser ce disque")
 
         dtype = _disk_type(disk)
         total = disk.get("size_gb", 0.0)
@@ -135,10 +135,18 @@ class DiskCard(QFrame):
         info.addWidget(n_lbl)
         info.addWidget(d_lbl)
         top.addLayout(info, stretch=1)
-        top.addWidget(
+        tag_col = QVBoxLayout()
+        tag_col.setSpacing(6)
+        tag_col.addWidget(
             badge(_DTYPE_ICONS.get(dtype, "Disque"), "neutral"),
-            alignment=Qt.AlignmentFlag.AlignTop,
+            alignment=Qt.AlignmentFlag.AlignRight,
         )
+        # Lamp: green when the disk answered, amber when it did not.
+        lamp = Led("ok" if responding else "warn", 11)
+        lamp.setToolTip("Le disque répond" if responding else "Le disque ne répond pas")
+        tag_col.addWidget(lamp, alignment=Qt.AlignmentFlag.AlignRight)
+        tag_col.addStretch()
+        top.addLayout(tag_col)
         lay.addLayout(top)
         lay.addStretch()
 
@@ -147,7 +155,7 @@ class DiskCard(QFrame):
             warn.setStyleSheet(f"color: {WARN}; font-size: 12px; font-weight: 600;")
             lay.addWidget(warn)
         else:
-            lay.addWidget(UsageBar(frac, ERR if frac > 0.92 else ACCENT))
+            lay.addWidget(UsageBar(frac))
             stats = QHBoxLayout()
             vol = f"{used:.1f} Go utilisés sur {total:.1f} Go" if used > 0 else f"{total:.1f} Go"
             v_lbl = QLabel(vol)
@@ -163,6 +171,12 @@ class DiskCard(QFrame):
         if e.button() == Qt.MouseButton.LeftButton:
             self.clicked.emit(self._disk)
         super().mousePressEvent(e)
+
+    def keyPressEvent(self, e):
+        if e.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+            self.clicked.emit(self._disk)
+            return
+        super().keyPressEvent(e)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -182,7 +196,7 @@ class _HistoryRow(QFrame):
         border = "" if last else f"border-bottom: 1px solid {LINE};"
         self.setStyleSheet(
             f"QFrame#HistoryRow {{ background: transparent; border: none; {border} }}"
-            + ("QFrame#HistoryRow:hover { background-color: #F7F9FC; }" if self._can_reload else "")
+            + (f"QFrame#HistoryRow:hover {{ background-color: {HOVER}; }}" if self._can_reload else "")
         )
         if self._can_reload:
             self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -307,7 +321,9 @@ class HomeScreen(QWidget):
         self._refresh_btn.setEnabled(False)
         self._refresh_btn.setText("Recherche…")
         self._clear_layout()
-        self._add_disk_message("Recherche des disques…", "Lumina interroge les disques branchés.")
+        self._layout.addWidget(
+            empty_state("disk", "Recherche des disques…", "Lumina interroge les disques branchés.", busy=True)
+        )
 
         self._disk_worker = DiskListWorker(self)
         self._disk_worker.loaded.connect(self._on_disks_loaded)

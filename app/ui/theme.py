@@ -4,7 +4,9 @@
     apply_theme(app)
 
 Uses Qt's Fusion style (the same widgets on Windows, macOS and Linux), a
-light QPalette, the system UI font, and ``styles.qss``. The stylesheet names
+QPalette built from the current theme (light "Aluminium" or dark "Graphite",
+see ``palette.py``), the system UI font, the bundled seven-segment font for
+instrument figures, and ``styles.qss``. The stylesheet names
 colours as ``@TOKEN`` (from ``palette.py``) and images as ``@IMG_NAME``; the
 images are drawn by ``glyphs.py`` into a cache folder at start-up.
 """
@@ -16,21 +18,25 @@ import re
 import tempfile
 from pathlib import Path
 
-from PyQt6.QtGui import QColor, QFont, QPalette
+from PyQt6.QtGui import QColor, QFont, QFontDatabase, QPalette
 from PyQt6.QtWidgets import QApplication
 
 from app.ui import palette
 from app.ui.glyphs import glyph
 
 QSS_PATH = Path(__file__).resolve().parent / "styles.qss"
+FONT_DIR = Path(__file__).resolve().parent / "assets" / "fonts"
 
-# Images the stylesheet refers to: name -> (glyph, colour, size)
+# Images the stylesheet refers to: name -> (glyph, colour, size); "led:" ones
+# are lamps drawn by titanium.paint_led.
 _IMAGES = {
-    "CHECK": ("check", "#FFFFFF", 14),
+    "CHECK": ("check", palette.ACCENT_ON, 14),
     "CHEVRON": ("chevron-down", palette.SUB, 14),
-    "CHEVRON_DISABLED": ("chevron-down", "#A3AAB5", 14),
+    "CHEVRON_DISABLED": ("chevron-down", palette.DISABLED, 14),
     "UP": ("chevron-up", palette.SUB, 12),
     "DOWN": ("chevron-down", palette.SUB, 12),
+    "LED_ON": ("led:accent", "", 14),
+    "LED_OFF": ("led:off", "", 14),
 }
 
 
@@ -46,13 +52,21 @@ def _image_dir() -> Path:
 def _write_images() -> dict[str, str]:
     """Draw the stylesheet's images; an unwritable temp folder only costs the
     checkmark and chevrons, never the start-up."""
+    from app.ui.titanium import led_pixmap
+
     paths: dict[str, str] = {}
     try:
         folder = _image_dir()
         for key, (name, color, size) in _IMAGES.items():
-            path = folder / f"{key.lower()}.png"
-            tmp = folder / f"{key.lower()}.{os.getpid()}.tmp"
-            glyph(name, color, size, 2.0).save(str(tmp), "PNG")
+            # The theme is part of the name: two Luminas with different themes
+            # never overwrite each other's images.
+            path = folder / f"{palette.THEME}-{key.lower()}.png"
+            tmp = folder / f"{palette.THEME}-{key.lower()}.{os.getpid()}.tmp"
+            if name.startswith("led:"):
+                pixmap = led_pixmap(name[4:], size, 2.0)
+            else:
+                pixmap = glyph(name, color, size, 2.0)
+            pixmap.save(str(tmp), "PNG")
             os.replace(tmp, path)
             paths[key] = path.as_posix()
     except OSError:
@@ -86,7 +100,17 @@ def ui_font(point_size: float = 9.5) -> QFont:
     return font
 
 
-def light_palette() -> QPalette:
+def load_fonts() -> list[str]:
+    """Register the bundled fonts (seven-segment digits); returns families."""
+    families: list[str] = []
+    for path in sorted(FONT_DIR.glob("*.ttf")):
+        font_id = QFontDatabase.addApplicationFont(str(path))
+        if font_id >= 0:
+            families.extend(QFontDatabase.applicationFontFamilies(font_id))
+    return families
+
+
+def qt_palette() -> QPalette:
     p = QPalette()
     roles = {
         QPalette.ColorRole.Window: palette.BG,
@@ -94,17 +118,19 @@ def light_palette() -> QPalette:
         QPalette.ColorRole.Base: palette.SURFACE,
         QPalette.ColorRole.AlternateBase: palette.SURFACE2,
         QPalette.ColorRole.Text: palette.TEXT,
-        QPalette.ColorRole.Button: palette.SURFACE,
+        QPalette.ColorRole.Button: palette.BTN_BOTTOM,
         QPalette.ColorRole.ButtonText: palette.TEXT,
         QPalette.ColorRole.Highlight: palette.ACCENT,
-        QPalette.ColorRole.HighlightedText: "#FFFFFF",
-        QPalette.ColorRole.ToolTipBase: palette.TEXT,
-        QPalette.ColorRole.ToolTipText: "#FFFFFF",
+        QPalette.ColorRole.HighlightedText: palette.ACCENT_ON,
+        QPalette.ColorRole.ToolTipBase: palette.TOOLTIP_BG,
+        QPalette.ColorRole.ToolTipText: palette.TOOLTIP_TEXT,
         QPalette.ColorRole.PlaceholderText: palette.MUTED,
-        QPalette.ColorRole.Link: palette.ACCENT,
+        QPalette.ColorRole.Link: palette.ACCENT_TEXT,
         QPalette.ColorRole.Mid: palette.LINE2,
         QPalette.ColorRole.Dark: palette.MUTED,
         QPalette.ColorRole.Light: palette.SURFACE,
+        QPalette.ColorRole.Shadow: palette.BTN_SHADOW,
+        QPalette.ColorRole.BrightText: palette.ACCENT_ON,
     }
     for role, color in roles.items():
         p.setColor(role, QColor(color))
@@ -114,12 +140,16 @@ def light_palette() -> QPalette:
         QPalette.ColorRole.Text,
         QPalette.ColorRole.ButtonText,
     ):
-        p.setColor(disabled, role, QColor("#98A2B3"))
+        p.setColor(disabled, role, QColor(palette.DISABLED))
     return p
+
+
+light_palette = qt_palette  # former name
 
 
 def apply_theme(app: QApplication) -> None:
     app.setStyle("Fusion")
-    app.setPalette(light_palette())
+    load_fonts()
+    app.setPalette(qt_palette())
     app.setFont(ui_font())
     app.setStyleSheet(stylesheet())
