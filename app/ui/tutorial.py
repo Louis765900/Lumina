@@ -15,6 +15,7 @@ resumes at the same step on the next launch.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -504,10 +505,8 @@ class TourOverlay(QWidget):
 
     def _unwatch(self) -> None:
         for w in self._watched:
-            try:
+            with contextlib.suppress(RuntimeError):  # already deleted by Qt
                 w.removeEventFilter(self)
-            except RuntimeError:  # already deleted by Qt
-                pass
         self._watched = []
 
     def _queue_relayout(self) -> None:
