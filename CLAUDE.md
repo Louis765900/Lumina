@@ -1187,6 +1187,12 @@ at their magic (257 / 32,769 bytes after the real start).
 - `QPushButton` in message boxes must not get a `min-width` in QSS: Qt then cuts longer texts.
 - Checked on a bare Ubuntu 24.04: `.deb` without Python installed, real polkit, normal user, loop disk (22 files, both engines identical, disk unchanged), AppImage with and without FUSE.
 
+### Objectif 29 — A Mac visit on every build, HFS+ rewritten, no abort while listing disks
+
+- `scripts/mac_visit.sh` (last step of the macOS job of `packages.yml`, refuses to run outside GitHub): installs the `.dmg`, meets Gatekeeper, types the password of an account made for it, passes the setup, then recovers photos (one deleted) from FAT32, exFAT, HFS+, HFS+ journaled and APFS disks made by macOS. Screenshots and logs: artifact `visit-macos-*`.
+- `app/core/hfsplus.py` replaces the old HFS+ parser, whose offsets were wrong (it read the bitmap instead of the catalog, so no real volume ever listed a file). Live files, extents overflow, hard links; deleted files from the journal and from catalog nodes out of use, checked against the bitmap. Not read: files compressed by macOS, resource forks. `tests/hfsplus_builder.py` writes the synthetic volumes.
+- Qt aborts the program when a running `QThread` is deleted. `_disk_worker` is only cleared by its own `finished` slot, and a new listing waits for that; never test `isRunning()` there. A thread that may outlive its window is started with `start_and_keep()` (`app/ui/disk_refresh.py`). `main._leave()` ends with `os._exit`: a disk that does not answer must not hold the program. Tests: `tests/test_disk_listing_threads.py`.
+
 ### Update policy
 
 Append a new section to this changelog **every time a major implementation is finished**. Keep each entry to: what was added, files touched, key architectural decisions validated.

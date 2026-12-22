@@ -51,6 +51,7 @@ from app.core.imaging import (
 )
 from app.core.platform import device_size, to_raw_device
 from app.core.recovery import default_recovery_dir, ensure_lumina_log
+from app.ui.disk_refresh import start_and_keep
 from app.ui.palette import (
     ERR,
     LINE,
@@ -425,7 +426,7 @@ class ImagingDialog(QDialog):
         self._refresh_btn.setEnabled(False)
         self._list_worker = _ListWorker()
         self._list_worker.done.connect(self._on_disks_listed)
-        self._list_worker.start()
+        start_and_keep(self._list_worker)
 
     def _on_disks_listed(self, physical: list, logical: list) -> None:
         self._disks = list(physical) + list(logical)
@@ -493,7 +494,7 @@ class ImagingDialog(QDialog):
         self._protect_lbl.setText("Protection en cours…")
         self._protect_worker = _ProtectWorker(letters)
         self._protect_worker.done.connect(self._on_protected)
-        self._protect_worker.start()
+        start_and_keep(self._protect_worker)
 
     def _on_protected(self, off: bool, failed: list) -> None:
         self._protect_btn.setEnabled(True)

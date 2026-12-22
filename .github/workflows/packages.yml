@@ -257,3 +257,15 @@ jobs:
           path: dist/*.dmg
           retention-days: 14
           if-no-files-found: error
+
+      # Installs, asks for the rights, recovers files; keeps the screenshots.
+      - name: Use it like a new user
+        run: scripts/mac_visit.sh dist/*.dmg
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: visit-macos-${{ matrix.arch }}
+          path: visit
+          retention-days: 14
+          if-no-files-found: ignore

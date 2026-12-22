@@ -227,7 +227,22 @@ def main():
     _startup("fenêtre affichée")
     code = app.exec()
     _startup(f"fermeture normale (code {code})")
-    sys.exit(code)
+    _leave(code)
+
+
+def _leave(code: int) -> None:
+    """
+    End now, without waiting for a disk that does not answer: Qt aborts when
+    the window is deleted while a listing still runs in it.
+    """
+    import logging
+
+    from app.core.platform import give_folder_to_user, log_dir, settings_dir
+
+    logging.shutdown()
+    for folder in (settings_dir(), log_dir()):
+        give_folder_to_user(folder)
+    os._exit(code)
 
 
 if __name__ == "__main__":

@@ -26,6 +26,7 @@ from PyQt6.QtWidgets import (
 from app.core.platform import log_dir
 from app.core.recovery import ensure_lumina_log
 from app.modules import is_module_enabled
+from app.ui.disk_refresh import start_and_keep
 from app.ui.palette import ERR, LINE, MUTED, OK, SUB, SURFACE2, TEXT, WARN
 from app.ui.widgets import PAGE_MARGIN, Card, PageHeader, badge, icon_tile
 
@@ -461,7 +462,7 @@ class ToolsScreen(QWidget):
         self._smart_worker = _SmartWorker()
         self._smart_worker.result.connect(self._on_smart_result)
         self._smart_worker.error.connect(self._on_smart_error)
-        self._smart_worker.start()
+        start_and_keep(self._smart_worker)
 
     def _on_smart_result(self, disks: list[dict]):
         if not disks:

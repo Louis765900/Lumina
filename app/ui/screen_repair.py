@@ -238,7 +238,7 @@ class RepairScreen(QWidget):
     # ── Helpers ───────────────────────────────────────────────────────────────
 
     def _load_disks(self):
-        if self._disk_worker and self._disk_worker.isRunning():
+        if self._disk_worker:  # cleared once its last signal is handled
             return
         self._disks = []
         self._disk_combo.clear()

@@ -27,6 +27,9 @@ numéros de version suivent [Semantic Versioning](https://semver.org/lang/fr/).
 - Disques de Mac (APFS) : noms, dossiers, dates, fichiers compressés,
   instantanés et fichiers supprimés. Les volumes chiffrés et les fichiers restés
   sur iCloud sont expliqués au-dessus des résultats.
+- Anciens disques de Mac (HFS+) : noms, dossiers, dates, fichiers en morceaux et
+  fichiers supprimés. Avant, ces disques étaient reconnus mais aucun nom n'était
+  retrouvé.
 - Linux : paquets `.deb` et `.AppImage`. Lumina demande lui-même le mot de passe
   administrateur, liste aussi les volumes non montés, et les fichiers récupérés
   appartiennent à l'utilisateur.
@@ -46,6 +49,8 @@ numéros de version suivent [Semantic Versioning](https://semver.org/lang/fr/).
 
 ### Corrigé
 
+- Lumina pouvait se fermer brutalement au démarrage, en quittant ou en fermant la
+  copie de disque pendant une recherche des disques.
 - Rien n'est plus écrit sur le disque source : un dossier vide pouvait y être
   créé avant que Lumina refuse la destination, ou quand le dossier de
   récupération par défaut s'y trouvait.

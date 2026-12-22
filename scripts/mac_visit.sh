@@ -1,13 +1,14 @@
 #!/bin/bash
 # Use Lumina on a throwaway Mac (GitHub's) the way a new user would, with a
-# screenshot of each step in ./visit. Never run it on your own Mac: it changes
-# the password of the account.
+# screenshot of each step in ./visit. Never run it on your own Mac: it adds an
+# administrator account whose password is written below.
 #
 #   scripts/mac_visit.sh Lumina-2.0.0-x86_64.dmg
 set -u
 [ "${GITHUB_ACTIONS:-}" = "true" ] || { echo "Only for GitHub's machines"; exit 1; }
 DMG="$1"
 OUT="$PWD/visit"
+ADMIN="visiteur"
 PASSWORD="lumina-essai"
 FAILED=0
 mkdir -p "$OUT"
@@ -18,7 +19,7 @@ bad() { echo "FAIL  $1" | tee -a "$OUT/report.txt"; FAILED=1; }
 check() { local name="$1"; shift; if "$@"; then ok "$name"; else bad "$name"; fi; }
 ui() { osascript -e "tell application \"System Events\" to $1" 2>&1; }
 
-sudo dscl . -passwd "/Users/$USER" "$PASSWORD"
+sudo sysadminctl -addUser "$ADMIN" -password "$PASSWORD" -admin
 
 echo "== Install from the .dmg"
 hdiutil attach "$DMG" -nobrowse -mountpoint /tmp/dmg > /dev/null
@@ -51,6 +52,10 @@ ui 'tell process "Lumina" to set frontmost to true'
 ui 'key code 36'
 sleep 6
 shot 03-password
+ui 'key code 48 using shift down'  # back to the account name
+ui 'keystroke "a" using command down'
+ui "keystroke \"$ADMIN\""
+ui 'key code 48'
 ui "keystroke \"$PASSWORD\""
 sleep 1
 ui 'key code 36'
@@ -86,9 +91,9 @@ find /System/Library -name "*.heic" -size +200k 2>/dev/null | head -6 | while re
   sips -Z 1800 -s format jpeg "$picture" --out "/tmp/photos/photo-$i.jpg" > /dev/null 2>&1
 done
 ls -la /tmp/photos
-for format in "MS-DOS FAT32" ExFAT HFS+ APFS; do
+for format in "MS-DOS FAT32" ExFAT HFS+ HFS+J APFS; do
   name="${format##* }"; name="${name//+/P}"
-  hdiutil create -size 200m -fs "$format" -volname "LUM$name" "/tmp/$name.dmg" > /dev/null
+  hdiutil create -size 64m -fs "$format" -volname "LUM$name" "/tmp/$name.dmg" > /dev/null
   disk="$(hdiutil attach "/tmp/$name.dmg" | awk '/^\/dev/ {print $1; exit}')"
   volume="/Volumes/LUM$name"
   mkdir "$volume/Vacances"
@@ -112,8 +117,12 @@ for format in "MS-DOS FAT32" ExFAT HFS+ APFS; do
     label="$name: $(basename "$photo")"
     [ "$(basename "$photo")" = photo-1.jpg ] && label="$label (deleted)"
     if [ $state = found ]; then ok "$label"; else bad "$label"; fi
+    # FAT forgets the first letter of a deleted name.
+    [ "$label" = "FAT32: photo-1.jpg (deleted)" ] && continue
+    check "$label keeps its name" grep -q "Vacances/$(basename "$photo")" "$OUT/found-$name.txt"
   done
   hdiutil detach "$disk" -force > /dev/null
+  case "$name" in HFS*) gzip -c "/tmp/$name.dmg" > "$OUT/$name.dmg.gz" ;; esac
 done
 cat "$OUT/report.txt"
 exit $FAILED

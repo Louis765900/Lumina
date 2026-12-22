@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from app.core.apfs import ApfsContainer
+from app.core.hfsplus import HfsPlusVolume
 
 # ── Logger ────────────────────────────────────────────────────────────────────
 _log = logging.getLogger("lumina.recovery")
@@ -2200,37 +2201,32 @@ class Ext4Parser(BaseFSParser):
 
 class HFSPlusParser(BaseFSParser):
     """
-    HFS+ (Mac OS Extended) filesystem parser.
-    Reads the Volume Header and Catalog B-Tree to enumerate files.
-
-    Reference: Apple Technical Note TN1150 "HFS Plus Volume Format"
-    Note: HFS+ uses Big-Endian byte order throughout.
-    Limitations (v1): no HFS+ journal replay, no resource forks,
-    no compression (HFS+ transparent compression), no Unicode normalization.
+    HFS+ (Macs before 2017, and many of their external disks): live and
+    deleted files. See :mod:`app.core.hfsplus`.
     """
 
     name = "HFS+"
-
-    _VH_OFFSET = 1024  # Volume Header at byte 1024
-    _HFSPLUS_SIG = 0x482B  # "H+"
-    _HFSX_SIG = 0x4858  # "HX"
-    _BTREE_NODE_SIZE = 512  # default; read from B-tree header
 
     def __init__(self, raw_device: str, fd: int, base_offset: int = 0) -> None:
         super().__init__(raw_device, fd, base_offset)
         self._block_size: int = 0
         self._total_blocks: int = 0
-        self._ready: bool = False
 
-    # ── BaseFSParser contract ─────────────────────────────────────────────────
+    def _volume(self) -> HfsPlusVolume | None:
+        volume = HfsPlusVolume(self._read_raw, _magic_matches)
+        return volume if volume.open() else None
 
     def probe(self) -> bool:
-        """Return True iff the volume has an HFS+ or HFSX signature."""
+        """Return True iff the volume has an HFS+ or HFSX header."""
         try:
-            return self._parse_volume_header()
+            volume = self._volume()
         except Exception as exc:
             _log.debug("[HFSPlusParser] probe() raised %s — silent fallback.", exc)
             return False
+        if volume is None:
+            return False
+        self._block_size, self._total_blocks = volume.block_size, volume.total_blocks
+        return True
 
     def enumerate_files(
         self,
@@ -2238,222 +2234,26 @@ class HFSPlusParser(BaseFSParser):
         progress_cb: Callable[[int], None],
         file_found_cb: Callable[[dict], None],
     ) -> int:
-        if not self._ready and not self.probe():
-            return 0
         count = 0
+
+        def _emit(info: dict) -> None:
+            nonlocal count
+            count += 1
+            info["device"] = self._device
+            file_found_cb(info)
+
         try:
-            count = self._walk_catalog(stop_flag, file_found_cb)
+            volume = self._volume()
+            if volume is not None:
+                volume.walk(
+                    stop_flag, progress_cb, _emit, old_records=isinstance(self._fd, int)
+                )
+                if volume.compressed:
+                    _log.info("[HFS+] %d compressed file(s) left out.", volume.compressed)
         except Exception as exc:
-            _log.debug("[HFSPlusParser] enumerate_files raised %s.", exc)
+            _log.warning("[HFSPlusParser] enumeration stopped: %s", exc, exc_info=True)
         progress_cb(100)
-        _log.info("[HFSPlusParser] HFS+ enumeration complete: %d files found.", count)
-        return count
-
-    # ── Volume Header parsing ──────────────────────────────────────────────────
-
-    def _parse_volume_header(self) -> bool:
-        """Read and validate the HFS+ Volume Header at byte 1024."""
-        data = self._read_raw(self._VH_OFFSET, 162)
-        if len(data) < 162:
-            return False
-
-        # Signature at offset 0 (BE u16)
-        sig = struct.unpack_from(">H", data, 0)[0]
-        if sig not in (self._HFSPLUS_SIG, self._HFSX_SIG):
-            _log.debug("[HFSPlusParser] Bad signature 0x%04X.", sig)
-            return False
-
-        # blockSize at offset 40 (BE u32)
-        block_size = struct.unpack_from(">I", data, 40)[0]
-        if block_size < 512:
-            _log.debug("[HFSPlusParser] Invalid block size %d.", block_size)
-            return False
-        # Must be a power of 2
-        if block_size & (block_size - 1) != 0:
-            _log.debug("[HFSPlusParser] Block size %d not a power of 2.", block_size)
-            return False
-
-        # totalBlocks at offset 44 (BE u32)
-        total_blocks = struct.unpack_from(">I", data, 44)[0]
-        if total_blocks == 0:
-            _log.debug("[HFSPlusParser] totalBlocks == 0.")
-            return False
-
-        self._block_size = block_size
-        self._total_blocks = total_blocks
-        self._ready = True
-        self._vh_data = data  # cache for enumerate_files
-
-        _log.info(
-            "[HFSPlusParser] HFS+/HFSX volume detected (sig=0x%04X, blockSize=%d, totalBlocks=%d).",
-            sig,
-            block_size,
-            total_blocks,
-        )
-        return True
-
-    # ── Catalog B-Tree walker ──────────────────────────────────────────────────
-
-    def _walk_catalog(
-        self,
-        stop_flag: Callable[[], bool],
-        file_found_cb: Callable[[dict], None],
-    ) -> int:
-        """Walk the Catalog B-Tree leaf nodes and emit file records."""
-        count = 0
-        try:
-            # Volume Header cached from probe
-            vh = self._vh_data
-
-            # catalogFile fork info starts at offset 96 in Volume Header
-            # extents start at offset 96 + 32 = 128
-            catalog_ext_offset = 128
-            if len(vh) < catalog_ext_offset + 8:
-                return 0
-
-            # First extent: startBlock (BE u32) + blockCount (BE u32)
-            start_block = struct.unpack_from(">I", vh, catalog_ext_offset)[0]
-            if start_block == 0:
-                return 0
-
-            # Read the B-Tree header node (node 0) at start_block * blockSize
-            node0_offset = start_block * self._block_size
-            node0 = self._read_raw(node0_offset, 512)
-            if len(node0) < 256:
-                return 0
-
-            # Node descriptor: 14 bytes
-            # BTHeaderRec follows at offset 14
-            # firstLeafNode at offset 14 + 8 = 22 (BE u32)
-            if len(node0) < 26:
-                return 0
-            first_leaf = struct.unpack_from(">I", node0, 22)[0]
-            node_size = struct.unpack_from(">H", node0, 30)[0]
-            if node_size < 512:
-                node_size = 512
-
-            if first_leaf == 0:
-                return 0
-
-            # Traverse leaf nodes
-            current_node = first_leaf
-            visited_nodes: set[int] = set()
-
-            while current_node != 0 and not stop_flag():
-                if current_node in visited_nodes:
-                    break
-                visited_nodes.add(current_node)
-
-                node_offset = start_block * self._block_size + current_node * node_size
-                try:
-                    node_data = self._read_raw(node_offset, node_size)
-                except OSError:
-                    break
-
-                if len(node_data) < 14:
-                    break
-
-                # Node descriptor
-                flink = struct.unpack_from(">I", node_data, 0)[0]
-                kind = struct.unpack_from(">b", node_data, 8)[0]  # signed byte
-                num_records = struct.unpack_from(">H", node_data, 10)[0]
-
-                if kind != -1:  # not a leaf node
-                    current_node = flink
-                    continue
-
-                # Parse records using the offset table at the end of the node
-                for rec_idx in range(num_records):
-                    if stop_flag():
-                        return count
-                    try:
-                        # Offset table entries are BE u16 at end of node, in reverse
-                        table_entry_offset = node_size - (rec_idx + 1) * 2
-                        if table_entry_offset < 14:
-                            break
-                        rec_offset = struct.unpack_from(">H", node_data, table_entry_offset)[0]
-
-                        if rec_offset + 8 > len(node_data):
-                            continue
-
-                        # Skip key: first 2 bytes = key length (BE u16)
-                        key_len = struct.unpack_from(">H", node_data, rec_offset)[0]
-                        data_offset = rec_offset + 2 + key_len
-                        # Align to 2 bytes
-                        if data_offset % 2 != 0:
-                            data_offset += 1
-
-                        if data_offset + 2 > len(node_data):
-                            continue
-
-                        rec_type = struct.unpack_from(">H", node_data, data_offset)[0]
-                        if rec_type != 0x0002:  # kHFSPlusFileRecord
-                            continue
-
-                        # File record: CNID at data_offset + 8 (BE u32)
-                        if data_offset + 90 > len(node_data):
-                            continue
-
-                        # dataFork at data_offset + 88: logicalSize (BE u64)
-                        logical_size = struct.unpack_from(">Q", node_data, data_offset + 88)[0]
-                        # First extent of dataFork: startBlock at data_offset + 96
-                        if data_offset + 104 > len(node_data):
-                            continue
-                        first_extent_start = struct.unpack_from(">I", node_data, data_offset + 96)[
-                            0
-                        ]
-                        first_extent_count = struct.unpack_from(">I", node_data, data_offset + 100)[
-                            0
-                        ]
-
-                        byte_offset = first_extent_start * self._block_size
-                        byte_length = first_extent_count * self._block_size
-
-                        # Extract name from key (parent ID = 4 bytes, then Pascal string)
-                        if rec_offset + 6 + 2 > len(node_data):
-                            name = "_hfsplus_file"
-                        else:
-                            name_len_chars = struct.unpack_from(">H", node_data, rec_offset + 6)[0]
-                            name_bytes_len = name_len_chars * 2
-                            name_start = rec_offset + 8
-                            if name_start + name_bytes_len <= len(node_data):
-                                try:
-                                    name = node_data[
-                                        name_start : name_start + name_bytes_len
-                                    ].decode("utf-16-be", errors="replace")
-                                except Exception:
-                                    name = "_hfsplus_file"
-                            else:
-                                name = "_hfsplus_file"
-
-                        dot = name.rfind(".")
-                        ftype = name[dot + 1 :].upper() if 0 < dot < len(name) - 1 else "UNKNOWN"
-
-                        file_info: dict = {
-                            "name": name,
-                            "type": ftype,
-                            "offset": byte_offset,
-                            "size_kb": max(1, -(-logical_size // 1024)),
-                            "size_bytes": logical_size,
-                            "device": self._device,
-                            "integrity": 85,
-                            "mft_path": "/" + name,
-                            "source": "hfs+",
-                            "fs": "HFS+",
-                            "data_runs": [(byte_offset, byte_length)] if byte_length > 0 else [],
-                        }
-                        file_found_cb(file_info)
-                        count += 1
-
-                    except Exception as exc:
-                        _log.debug("[HFSPlusParser] Record parse error: %s", exc)
-                        continue
-
-                current_node = flink
-
-        except Exception as exc:
-            _log.debug("[HFSPlusParser] _walk_catalog raised %s.", exc)
-
+        _log.info("[HFSPlusParser] %d file(s) listed.", count)
         return count
 
 

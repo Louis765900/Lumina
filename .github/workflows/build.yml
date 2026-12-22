@@ -3,7 +3,7 @@ name: Build & Test
 on:
   push:
     branches: [main, develop, "claude/**"]
-    paths-ignore: ["**.md", "scripts/mac_visit.sh", ".github/workflows/mac-visit.yml"]
+    paths-ignore: ["**.md"]
   pull_request:
     branches: [main]
   workflow_dispatch: {}
@@ -14,7 +14,7 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
 jobs:
   packages:

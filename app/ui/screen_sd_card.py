@@ -127,7 +127,7 @@ class SdCardScreen(QWidget):
         self.refresh()
 
     def refresh(self):
-        if self._disk_worker and self._disk_worker.isRunning():
+        if self._disk_worker:  # cleared once its last signal is handled
             return
 
         self._refresh_btn.setEnabled(False)
