@@ -12,7 +12,7 @@
   <img src="https://img.shields.io/badge/Linux-.deb%20%7C%20AppImage-E95420?logo=linux&logoColor=white" alt="Linux : .deb et AppImage">
   <img src="https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white" alt="Python 3.11+">
   <img src="https://img.shields.io/badge/moteur-Rust-B7410E?logo=rust&logoColor=white" alt="Moteur Rust">
-  <img src="https://img.shields.io/badge/tests-590%2B-34C759" alt="Plus de 590 tests">
+  <img src="https://img.shields.io/badge/tests-650%2B-34C759" alt="Plus de 650 tests">
   <a href="https://github.com/Louis765900/Lumina/commits/main"><img src="https://img.shields.io/github/last-commit/Louis765900/Lumina?color=64748B&label=dernier%20commit" alt="Dernier commit"></a>
 </p>
 
@@ -160,6 +160,15 @@ Les paquets Linux arrivent avec la prochaine version, sur la même
 
 Lumina demande le mot de passe de l'ordinateur au lancement, pour pouvoir lire les disques.
 
+### Mac
+
+L'application Mac est en cours d'essai et arrivera sur la même page. Il y a deux fichiers :
+`arm64.dmg` pour les puces Apple (M1 et suivantes), `x86_64.dmg` pour les Mac Intel. Il faut macOS 13 ou plus récent.
+
+1. Ouvrez le fichier `.dmg`, puis glissez Lumina dans **Applications**.
+2. Lancez Lumina. macOS le bloque la première fois, car il n'est pas encore validé par Apple.
+3. Allez dans **Réglages Système** → **Confidentialité et sécurité** → **Ouvrir quand même**.
+
 ### Depuis le code source
 
 ```powershell
@@ -237,7 +246,7 @@ Sans installation, utilisez `python -m app.cli.main` à la place.
 |---|---|
 | **Windows 10 / 11 (x64)** | ✅ Plateforme principale, testée en continu sur GitHub Actions |
 | **Linux** | 🧪 Paquets `.deb` et `.AppImage` avec la prochaine version. Essayés sur Ubuntu 24.04. |
-| **macOS** | 🗓️ Une application `.dmg` est en préparation (puces Apple et Intel), pas encore essayée sur un vrai Mac. La [version 1.1.0](https://github.com/Louis765900/Lumina/releases/tag/v1.1.0) contient une application expérimentale, non signée et peu testée. Rien n'est prévu sur le Mac App Store pour l'instant. |
+| **macOS** | 🗓️ Une application `.dmg` est en cours d'essai (puces Apple et Intel). La version Intel est vérifiée automatiquement sur un Mac de GitHub, pas encore par un utilisateur. La [version 1.1.0](https://github.com/Louis765900/Lumina/releases/tag/v1.1.0) contient une application expérimentale, non signée et peu testée. Rien n'est prévu sur le Mac App Store pour l'instant. |
 
 ## 🔧 Comment ça marche
 
