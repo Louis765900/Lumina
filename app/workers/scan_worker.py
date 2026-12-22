@@ -78,6 +78,8 @@ class ScanWorker(QThread):
     files_batch_found = pyqtSignal(list)
     finished = pyqtSignal(list)
     error = pyqtSignal(str)
+    # Something the user should read with the results (encrypted volume, ...).
+    notice = pyqtSignal(str)
 
     # Demo data is loaded lazily to keep demo code out of the production bundle.
     # Access via self._sim_files / self._phases in _run_simulation() only.
@@ -647,6 +649,8 @@ class ScanWorker(QThread):
                         return dedup_index, False, fs_name, 0
                     if _fs_pending:
                         self.files_batch_found.emit(list(_fs_pending))
+                    for note in getattr(parser, "notes", ()):
+                        self.notice.emit(note)
                     self.status_text.emit(
                         f"{fs_name} : {count} fichier(s) récupéré(s) avec leur nom d'origine."
                     )

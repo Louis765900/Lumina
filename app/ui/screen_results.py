@@ -49,7 +49,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from app.core.extraction import iter_file_bytes, plan_reads, recovery_relpath, unique_path
+from app.core.extraction import iter_recovered, plan_reads, recovery_relpath, unique_path
 from app.core.platform import app_dir
 from app.core.recovery import (
     default_recovery_dir,
@@ -351,7 +351,7 @@ class _ThumbnailLoader(QThread):
                 dev = device.strip()
                 if len(dev) == 2 and dev[1] == ":" and not dev.startswith("\\\\.\\"):
                     dev = f"\\\\.\\{dev[0].upper()}:"
-                ranges, expected = plan_reads(info)
+                _ranges, expected = plan_reads(info)
                 max_bytes = min(expected, 2 * 1024 * 1024)   # plafond 2 Mo
                 if max_bytes < 64:
                     continue
@@ -360,7 +360,7 @@ class _ThumbnailLoader(QThread):
                     # Follow the data runs: a fragmented photo is not contiguous.
                     parts: list[bytes] = []
                     got = 0
-                    for chunk in iter_file_bytes(fd, ranges):
+                    for chunk in iter_recovered(fd, info):
                         parts.append(chunk)
                         got += len(chunk)
                         if got >= max_bytes:
@@ -485,7 +485,7 @@ class _ExtractionWorker(QThread):
 
         # Filesystem files are read fragment by fragment (data_runs); carved
         # files from their offset. Reads are sector-aligned for raw devices.
-        ranges, keep = plan_reads(info)
+        _ranges, keep = plan_reads(info)
 
         # Streaming read + incremental SHA-256 — single disk pass, bounded RAM.
         sha = hashlib.sha256()
@@ -495,7 +495,7 @@ class _ExtractionWorker(QThread):
         try:
             try:
                 with open(dest_path, "wb") as out:
-                    for chunk in iter_file_bytes(fd, ranges, self._CHUNK):
+                    for chunk in iter_recovered(fd, info, self._CHUNK):
                         if self._stop.is_set():
                             cancelled = True
                             break
@@ -700,6 +700,8 @@ class _FileDetailPanel(QWidget):
             rows.append(("Partition", str(part)))
         if modified := info.get("modified"):
             rows.append(("Modifié", str(modified).replace("T", " ")))
+        if snapshot := info.get("snapshot"):
+            rows.append(("Instantané", str(snapshot)))
         if (runs := info.get("data_runs")) and len(runs) > 1:
             rows.append(("Morceaux", f"{len(runs)} fragments"))
 
@@ -790,6 +792,16 @@ class ResultsScreen(QWidget):
         new_btn.clicked.connect(self.new_scan_requested)
         header.add_action(new_btn)
         root.addWidget(header)
+
+        # What the scan could not read, and why (encrypted volume, unplugged disk).
+        self._notice_lbl = QLabel()
+        self._notice_lbl.setWordWrap(True)
+        self._notice_lbl.setStyleSheet(
+            f"color: {TEXT}; background-color: {WARN_BG}; border: 1px solid #F3D9AE;"
+            f"border-radius: 8px; padding: 10px 14px; margin: 0 {PAGE_MARGIN}px 12px {PAGE_MARGIN}px;"
+        )
+        self._notice_lbl.hide()
+        root.addWidget(self._notice_lbl)
 
         # ── Filtres, tri et recherche ─────────────────────────────────────────
         filter_bar = QWidget()
@@ -944,7 +956,9 @@ class ResultsScreen(QWidget):
 
     # ── API publique ──────────────────────────────────────────────────────────
 
-    def load_results(self, files: list[dict]):
+    def load_results(self, files: list[dict], notices: list[str] | None = None):
+        self._notice_lbl.setText("\n".join(dict.fromkeys(notices or ())))
+        self._notice_lbl.setVisible(bool(notices))
         self._all_files = files
         self._selected_ids = set()
         self._displayed_count = 0
@@ -1556,6 +1570,9 @@ class ResultsScreen(QWidget):
                 file_off = 0
                 for run_offset, run_len in runs:
                     if run_len <= 0:
+                        continue
+                    if run_offset < 0:  # hole of a sparse file
+                        file_off += run_len
                         continue
                     ET.SubElement(byte_runs, dfxml("byte_run"), attrib={
                         "file_offset": str(file_off),

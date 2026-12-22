@@ -70,4 +70,4 @@ def claimed_runs(info: dict) -> list[tuple[int, int]]:
     """Data runs of a filesystem record that the carving pass should skip."""
     if int(info.get("integrity", 100) or 0) < CLAIM_MIN_INTEGRITY:
         return []
-    return [(int(s), int(n)) for s, n in info.get("data_runs") or () if int(n) > 0]
+    return [(int(s), int(n)) for s, n in info.get("data_runs") or () if int(n) > 0 and int(s) >= 0]

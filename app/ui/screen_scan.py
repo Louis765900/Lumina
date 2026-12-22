@@ -351,6 +351,7 @@ class ScanScreen(QWidget):
         self._bad_sectors = 0
         self._start_time  = time.monotonic()
         self._had_error   = False
+        self.notices: list[str] = []
         self._speed_buf.clear()
         self._flush_timer.stop()
         self._pending_rows.clear()
@@ -412,6 +413,7 @@ class ScanScreen(QWidget):
         self._worker.files_batch_found.connect(self._on_batch)
         self._worker.finished.connect(self._on_finished)
         self._worker.error.connect(self._on_error)
+        self._worker.notice.connect(self.notices.append)
         self._worker.start()
         self._elapsed_timer.start()
 
@@ -616,6 +618,7 @@ class ScanScreen(QWidget):
 
     def _on_error(self, msg: str):
         self._had_error = True
+        self.notices.append(msg)
         self._elapsed_timer.stop()
         self._status_lbl.setText(f"Erreur : {msg}")
         self._title.setText("Erreur d'analyse")
@@ -668,6 +671,7 @@ class ScanScreen(QWidget):
             worker.files_batch_found.disconnect()
             worker.finished.disconnect()
             worker.error.disconnect()
+            worker.notice.disconnect()
         except RuntimeError:
             pass
         worker.stop()

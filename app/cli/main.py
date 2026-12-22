@@ -381,6 +381,8 @@ def _run_scan_sync(
                 progress_cb=lambda p: _progress(p // 5),
                 file_found_cb=_mft_found,
             )
+            for note in parser.notes:
+                print(f"Note: {note}", file=sys.stderr)
             dedup.freeze()
             fs_ok = bool(len(dedup))
 
@@ -415,7 +417,7 @@ def _recover_files(
     files: list[dict], output_dir: str, compute_hash: bool, source: str
 ) -> list[dict]:
     """Extract files to output_dir. Returns list of successfully recovered file_infos."""
-    from app.core.extraction import iter_file_bytes, plan_reads, recovery_relpath, unique_path
+    from app.core.extraction import iter_recovered, plan_reads, recovery_relpath, unique_path
     from app.core.platform import PLATFORM, to_raw_device
 
     os.makedirs(output_dir, exist_ok=True)
@@ -444,7 +446,7 @@ def _recover_files(
                 sha = hashlib.sha256()
                 written = 0
                 with open(dest, "wb") as out:
-                    for chunk in iter_file_bytes(fd, ranges):
+                    for chunk in iter_recovered(fd, fi):
                         out.write(chunk)
                         sha.update(chunk)
                         written += len(chunk)

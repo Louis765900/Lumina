@@ -5,6 +5,8 @@ Shared by the results screen and the CLI so both extract files the same way:
 
   * Files found through a filesystem (MFT, FAT, exFAT, ...) are read run by
     run from their ``data_runs``: fragmented files come out whole.
+  * A run that starts at -1 is a hole of a sparse file: zeros, not read.
+  * Files macOS had compressed (``decmpfs``) are unpacked on the way out.
   * Carved files are read from ``offset`` for ``size_kb`` KiB.
   * The output is cut to ``size_bytes`` when the exact size is known.
   * Every read is widened to whole 512-byte sectors: Windows raw devices
@@ -18,6 +20,7 @@ from __future__ import annotations
 import os
 from collections.abc import Iterator
 
+from app.core.apple_compression import CompressionError, iter_unpacked
 from app.core.fs_parser import read_aligned
 
 _CARVED_SOURCES = frozenset({"", "carver", "native_carver"})
@@ -39,8 +42,10 @@ def plan_reads(info: dict) -> tuple[list[tuple[int, int]], int]:
     runs = [
         (int(start), int(length))
         for start, length in (info.get("data_runs") or ())
-        if int(length) > 0 and int(start) >= 0
+        if int(length) > 0 and int(start) >= -1
     ]
+    if runs and info.get("decmpfs"):
+        return runs, exact  # packed bytes, and the size once unpacked
     if runs and str(info.get("source") or "") not in _CARVED_SOURCES:
         covered = sum(length for _, length in runs)
         wanted = exact or raw_size or covered
@@ -67,6 +72,10 @@ def iter_file_bytes(
 ) -> Iterator[bytes]:
     """Yield the bytes of *ranges* in order. Stops early if the source ends."""
     for start, length in ranges:
+        if start < 0:
+            for left in range(length, 0, -chunk_size):
+                yield bytes(min(chunk_size, left))
+            continue
         pos, end = start, start + length
         while pos < end:
             want = min(chunk_size, end - pos)
@@ -77,6 +86,34 @@ def iter_file_bytes(
             pos += len(data)
             if len(data) < want:
                 return
+
+
+def _read_ranges(fd: int, ranges: list[tuple[int, int]], offset: int, length: int) -> bytes:
+    """*length* bytes at *offset* of the data that *ranges* make up."""
+    wanted: list[tuple[int, int]] = []
+    pos = 0
+    for start, size in ranges:
+        a, b = max(offset, pos), min(offset + length, pos + size)
+        if a < b:
+            wanted.append((start + a - pos if start >= 0 else -1, b - a))
+        pos += size
+    return b"".join(iter_file_bytes(fd, wanted))
+
+
+def iter_recovered(fd: int, info: dict, chunk_size: int = 1 << 20) -> Iterator[bytes]:
+    """
+    Yield the contents of a recovered file. Stops early if the source ends, and
+    raises OSError if it cannot be read or unpacked.
+    """
+    ranges, keep = plan_reads(info)
+    kind = info.get("decmpfs")
+    if not kind:
+        yield from iter_file_bytes(fd, ranges, chunk_size)
+        return
+    try:
+        yield from iter_unpacked(int(kind), lambda at, n: _read_ranges(fd, ranges, at, n), keep)
+    except CompressionError as exc:
+        raise OSError(f"fichier compressé endommagé ({exc})") from exc
 
 
 def _safe_component(part: str) -> str:

@@ -103,6 +103,9 @@ def build_dfxml(files: list[dict[str, Any]], source: str) -> ET.ElementTree:
         if runs:
             file_offset = 0
             for run_offset, run_length in runs:
+                if run_offset < 0:  # hole of a sparse file
+                    file_offset += int(run_length)
+                    continue
                 run = ET.SubElement(br, dfxml("byte_run"))
                 run.set("file_offset", str(file_offset))
                 run.set("img_offset", str(run_offset))

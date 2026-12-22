@@ -450,7 +450,9 @@ class MainWindow(QMainWindow):
         self._home.history_scan_requested.connect(self._go_results)
         self._sd.disk_selected.connect(self._go_scan)
         self._tools.scan_image_requested.connect(self._go_scan)
-        self._scan.scan_finished.connect(self._go_results)
+        self._scan.scan_finished.connect(
+            lambda files: self._go_results(files, self._scan.notices)
+        )
         self._scan.scan_cancelled.connect(self.show_home)
         self._results.new_scan_requested.connect(self.show_home)
 
@@ -601,8 +603,8 @@ class MainWindow(QMainWindow):
         self._status_lbl.setText(f"Scan en cours : {disk.get('name', 'disque')}")
         self._fade_to(IDX_SCAN)
 
-    def _go_results(self, files: list):
-        self._results.load_results(files)
+    def _go_results(self, files: list, notices: list[str] | None = None):
+        self._results.load_results(files, notices)
         self._sidebar.set_active(IDX_RESULTS)
         self._status_lbl.setText(f"{len(files)} fichier(s) trouvé(s)")
         self._fade_to(IDX_RESULTS)

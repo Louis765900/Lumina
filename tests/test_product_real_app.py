@@ -142,6 +142,7 @@ def test_quick_scan_user_path_does_not_start_demo_worker(monkeypatch, qapp):
             self.files_batch_found = _Signal()
             self.finished = _Signal()
             self.error = _Signal()
+            self.notice = _Signal()
             self.started = False
             self.preloaded_files = preloaded_files
             type(self).created.append((disk, simulate))

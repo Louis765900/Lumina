@@ -24,6 +24,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
+from app.core.apfs import ApfsContainer
+
 # ── Logger ────────────────────────────────────────────────────────────────────
 _log = logging.getLogger("lumina.recovery")
 
@@ -235,8 +237,7 @@ def _runs_to_byte_ranges(
 
 class BaseFSParser(ABC):
     """
-    Abstract contract for filesystem-level metadata parsers (NTFS today; ext4 /
-    APFS in the future).
+    Abstract contract for filesystem-level metadata parsers.
 
     Lifecycle (owned by ScanWorker):
         1. ScanWorker opens raw_device → fd
@@ -253,6 +254,7 @@ class BaseFSParser(ABC):
 
     Each file_found_cb dict should include:
         source="mft" (or equivalent), fs=self.name, data_runs=[(start, len), ...]
+        (a start of -1 is a hole of a sparse file: zeros that are not on disk)
     so ScanWorker can index these ranges and dedup the subsequent carving pass.
     """
 
@@ -265,6 +267,9 @@ class BaseFSParser(ABC):
         # by it, so a parser sees its volume as starting at 0 and the offsets
         # it emits are volume-relative (VolumeSet makes them absolute).
         self._base = max(0, int(base_offset))
+        # What the user should know about this volume (encrypted, ...), in
+        # French. Filled by enumerate_files().
+        self.notes: list[str] = []
 
     @abstractmethod
     def probe(self) -> bool:
@@ -2457,80 +2462,31 @@ class HFSPlusParser(BaseFSParser):
 
 class APFSParser(BaseFSParser):
     """
-    APFS (Apple File System) parser — v1 partial.
-
-    APFS is intentionally complex: variable-size B-Tree keys, copy-on-write
-    snapshots, transaction-id resolution via Object Maps, optional FileVault
-    encryption. A complete file walker is several thousand lines. v1 ships
-    a useful subset:
-
-      * Full NX Superblock (NXSB) parsing — validates magic, block size,
-        block count, container UUID, max-filesystems count, FS-OID array.
-      * Volume Superblock (APSB) discovery — locates each volume's APSB by
-        scanning the early checkpoint region (deterministic in clean images,
-        best-effort on damaged ones).
-      * Encryption detection — inspects ``apfs_fs_flags`` bit 0
-        (APFS_FS_UNENCRYPTED) on each volume found.
-      * Multi-volume awareness — every located volume is logged with name
-        and encryption state so the user knows what's on the container.
-
-    Walking the Filesystem B-Tree (inode/extent/dir-rec records) is still
-    deferred to a future revision; ``enumerate_files`` returns 0 and the
-    FileCarver handles actual recovery. The point of v1 is to give an
-    honest, informative diagnosis rather than silently delegate.
-
-    Reference: Apple File System Reference, June 2020.
+    APFS (Macs since 2017): live files, files kept by snapshots and deleted
+    files, on every readable volume of the container. See :mod:`app.core.apfs`.
     """
 
     name = "APFS"
 
-    _NXSB_MAGIC = b"NXSB"
-    _APSB_MAGIC = b"APSB"
-
-    # apfs_fs_flags bits (apfs_volume_superblock)
-    _APFS_FS_UNENCRYPTED = 0x00000001
-
-    # Object header type field (lower 16 bits)
-    _OBJECT_TYPE_MASK = 0x0000FFFF
-    _OBJECT_TYPE_FS = 0x0000000D  # APFS_OBJECT_TYPE_FS (volume superblock)
-
-    # Brute-force search window for APSB blocks. Real containers place them
-    # within the first checkpoint area; 4096 blocks ~= 16 MiB at 4 KiB.
-    _APSB_SCAN_BLOCKS = 4096
-
-    def __init__(self, raw_device: str, fd: int, base_offset: int = 0) -> None:
-        super().__init__(raw_device, fd, base_offset)
-        self._nx_ready: bool = False
-        self._nx_block_size: int = 0
-        self._nx_block_count: int = 0
-        self._nx_omap_oid: int = 0
-        self._nx_max_file_systems: int = 0
-        self._nx_fs_oids: list[int] = []
-
-    # ── BaseFSParser contract ─────────────────────────────────────────────────
+    def _container(self) -> ApfsContainer | None:
+        box = ApfsContainer(self._read_raw, _magic_matches)
+        return box if box.open() else None
 
     def probe(self) -> bool:
-        """Return True iff an APFS NX Superblock is found at offset 0."""
+        """Return True iff an APFS container starts at offset 0."""
         try:
-            data = self._read_raw(0, 40)
-            if len(data) < 40:
-                return False
-            if data[32:36] != self._NXSB_MAGIC:
-                _log.debug("[APFSParser] Bad NXSB magic.")
-                return False
-            nx_block_size = struct.unpack_from("<I", data, 36)[0]
-            if nx_block_size < 4096:
-                _log.debug("[APFSParser] nx_block_size=%d < 4096.", nx_block_size)
-                return False
-            _log.info(
-                "[APFSParser] APFS container detected on %s (block_size=%d).",
-                self._device,
-                nx_block_size,
-            )
-            return True
+            box = self._container()
         except Exception as exc:
             _log.debug("[APFSParser] probe() raised %s — silent fallback.", exc)
             return False
+        if box is None:
+            return False
+        _log.info(
+            "[APFSParser] APFS container detected on %s (block_size=%d).",
+            self._device,
+            box.block_size,
+        )
+        return True
 
     def enumerate_files(
         self,
@@ -2538,180 +2494,25 @@ class APFSParser(BaseFSParser):
         progress_cb: Callable[[int], None],
         file_found_cb: Callable[[dict], None],
     ) -> int:
+        count = 0
+
+        def _emit(info: dict) -> None:
+            nonlocal count
+            count += 1
+            info["device"] = self._device
+            file_found_cb(info)
+
         try:
-            if not self._parse_nx_superblock():
-                _log.info(
-                    "[APFSParser] NX Superblock not parsable — APFS enumeration "
-                    "skipped, carver will run."
-                )
-                progress_cb(100)
-                return 0
-            if stop_flag():
-                progress_cb(100)
-                return 0
-
-            volumes = self._discover_volumes()
-            if not volumes:
-                _log.info(
-                    "[APFSParser] APFS container detected (block_size=%d, "
-                    "max_fs=%d) but no APSB blocks found — falling back to "
-                    "Deep Scan carving.",
-                    self._nx_block_size,
-                    self._nx_max_file_systems,
-                )
-                progress_cb(100)
-                return 0
-
-            encrypted = sum(1 for v in volumes if v["encrypted"])
-            unencrypted = len(volumes) - encrypted
-            _log.info(
-                "[APFSParser] APFS container has %d volume(s): %d unencrypted, "
-                "%d encrypted. Structural enumeration not implemented in v1; "
-                "falling back to Deep Scan carving.",
-                len(volumes),
-                unencrypted,
-                encrypted,
-            )
-            for v in volumes:
-                state = "encrypted" if v["encrypted"] else "unencrypted"
-                name = v.get("volume_name") or "(unnamed)"
-                _log.info(
-                    "[APFSParser]   volume[%d] %s — %s @ block %d",
-                    v["index"],
-                    name,
-                    state,
-                    v["block"],
-                )
-
-            progress_cb(100)
-            return 0
+            box = self._container()
+            if box is not None:
+                # A view of a disk being imaged (not a descriptor) gets the
+                # short version: looking for old metadata reads gigabytes.
+                box.walk(stop_flag, progress_cb, _emit, old_nodes=isinstance(self._fd, int))
+                self.notes = box.notes
         except Exception as exc:
-            _log.debug("[APFSParser] enumerate_files raised %s — fallback.", exc)
-            progress_cb(100)
-            return 0
-
-    # ── NX Superblock ────────────────────────────────────────────────────────
-
-    def _parse_nx_superblock(self) -> bool:
-        """Read full NXSB header and cache OID array for volume discovery."""
-        if self._nx_ready:
-            return True
-        try:
-            head = self._read_raw(0, 4096)
-        except OSError:
-            return False
-        if len(head) < 0xB8 + 8:
-            return False
-        if head[32:36] != self._NXSB_MAGIC:
-            return False
-
-        nx_block_size = struct.unpack_from("<I", head, 0x24)[0]
-        nx_block_count = struct.unpack_from("<Q", head, 0x28)[0]
-        nx_omap_oid = struct.unpack_from("<Q", head, 0xA0)[0]
-        nx_max_fs = struct.unpack_from("<I", head, 0xB4)[0]
-
-        if nx_block_size < 4096 or nx_block_size > 65_536:
-            return False
-        if nx_block_count == 0:
-            return False
-        # max_file_systems is bounded by the spec to 100 (NX_MAX_FILE_SYSTEMS).
-        if nx_max_fs == 0 or nx_max_fs > 100:
-            return False
-
-        # Read the FS OID array if the block is large enough.
-        fs_oids: list[int] = []
-        if len(head) >= 0xB8 + nx_max_fs * 8:
-            for i in range(nx_max_fs):
-                oid = struct.unpack_from("<Q", head, 0xB8 + i * 8)[0]
-                if oid != 0:
-                    fs_oids.append(oid)
-
-        self._nx_block_size = nx_block_size
-        self._nx_block_count = nx_block_count
-        self._nx_omap_oid = nx_omap_oid
-        self._nx_max_file_systems = nx_max_fs
-        self._nx_fs_oids = fs_oids
-        self._nx_ready = True
-        _log.info(
-            "[APFSParser] NX Superblock OK — block_size=%d, block_count=%d, "
-            "max_fs=%d, populated_fs=%d.",
-            nx_block_size,
-            nx_block_count,
-            nx_max_fs,
-            len(fs_oids),
-        )
-        return True
-
-    # ── Volume superblock discovery ──────────────────────────────────────────
-
-    def _discover_volumes(self) -> list[dict]:
-        """
-        Locate Volume Superblocks (APSB).
-
-        We avoid implementing the Object Map B-Tree (the proper way to resolve
-        a volume OID to its physical block). Instead we scan the first
-        ``_APSB_SCAN_BLOCKS`` blocks for the APSB magic — sufficient for clean
-        containers and informative on damaged ones. The block size is taken
-        from the NX Superblock.
-        """
-        if not self._nx_ready:
-            return []
-        result: list[dict] = []
-        bs = self._nx_block_size
-        seen_blocks: set[int] = set()
-        try:
-            for blk in range(self._APSB_SCAN_BLOCKS):
-                if len(result) >= self._nx_max_file_systems:
-                    break
-                offset = blk * bs
-                try:
-                    raw = self._read_raw(offset, bs)
-                except OSError:
-                    continue
-                if len(raw) < 0x90:
-                    break
-                if raw[32:36] != self._APSB_MAGIC:
-                    continue
-                if blk in seen_blocks:
-                    continue
-                seen_blocks.add(blk)
-                volume_info = self._parse_apsb(raw, block=blk)
-                if volume_info is not None:
-                    volume_info["index"] = len(result)
-                    result.append(volume_info)
-        except Exception as exc:
-            _log.debug("[APFSParser] APSB scan raised %s — partial result.", exc)
-        return result
-
-    def _parse_apsb(self, raw: bytes, *, block: int) -> dict | None:
-        """Extract encryption flag + name from an APSB block."""
-        if len(raw) < 0x100:
-            return None
-        if raw[32:36] != self._APSB_MAGIC:
-            return None
-        try:
-            apfs_fs_flags = struct.unpack_from("<Q", raw, 0x88)[0]
-        except struct.error:
-            return None
-        encrypted = (apfs_fs_flags & self._APFS_FS_UNENCRYPTED) == 0
-
-        # apfs_volname is a 256-byte UTF-8 C-string that lives at offset
-        # 0x2D0 in the volume superblock per the APFS reference.
-        volume_name: str | None = None
-        if len(raw) >= 0x2D0 + 256:
-            name_blob = bytes(raw[0x2D0 : 0x2D0 + 256])
-            nul = name_blob.find(b"\x00")
-            if nul > 0:
-                try:
-                    volume_name = name_blob[:nul].decode("utf-8")
-                except UnicodeDecodeError:
-                    volume_name = None
-        return {
-            "block": block,
-            "encrypted": encrypted,
-            "volume_name": volume_name,
-            "fs_flags": apfs_fs_flags,
-        }
+            _log.warning("[APFSParser] enumeration stopped: %s", exc, exc_info=True)
+        progress_cb(100)
+        return count
 
 
 # ── Partition tables ──────────────────────────────────────────────────────────
@@ -2912,7 +2713,10 @@ class VolumeSet(BaseFSParser):
                     info["offset"] = int(info["offset"]) + shift
                 runs = info.get("data_runs")
                 if runs:
-                    info["data_runs"] = [(int(s) + shift, int(n)) for s, n in runs]
+                    # A negative start is a hole (sparse file), not a place.
+                    info["data_runs"] = [
+                        (int(s) + shift if int(s) >= 0 else int(s), int(n)) for s, n in runs
+                    ]
                 info["partition"] = idx
                 if several and info.get("mft_path"):
                     info["mft_path"] = label + str(info["mft_path"])
@@ -2927,6 +2731,7 @@ class VolumeSet(BaseFSParser):
                 _log.warning(
                     "[VolumeSet] %s on partition %d failed: %s", parser.name, part.index, exc
                 )
+            self.notes += parser.notes
         progress_cb(100)
         return count
 
