@@ -384,6 +384,10 @@ class TourOverlay(QWidget):
         self._watch = QTimer(self)
         self._watch.setInterval(400)
         self._watch.timeout.connect(self._relayout)
+        # The circled widget and its parents: a move or resize of any of them
+        # (a layout settling after the screen change) moves the card at once.
+        self._watched: list[QWidget] = []
+        self._relayout_queued = False
 
         window.installEventFilter(self)
 
@@ -423,6 +427,7 @@ class TourOverlay(QWidget):
         save_tour_state(True, 0, self._settings_path)
         self._watch.stop()
         self._win.removeEventFilter(self)
+        self._unwatch()
         self._win.show_screen(self._origin_screen)
         self.hide()
         self.deleteLater()
@@ -481,9 +486,46 @@ class TourOverlay(QWidget):
         area = self._win.content_rect()
         return QRect(self.mapFrom(self._win, area.topLeft()), area.size())
 
+    def _follow(self, widgets: list[QWidget]) -> None:
+        """Watch the target widgets and their parents for moves and resizes."""
+        chain: list[QWidget] = []
+        for w in widgets:
+            cur: QWidget | None = w
+            while cur is not None and cur is not self._win:
+                if cur not in chain:
+                    chain.append(cur)
+                cur = cur.parentWidget()
+        if chain == self._watched:
+            return
+        self._unwatch()
+        for w in chain:
+            w.installEventFilter(self)
+        self._watched = chain
+
+    def _unwatch(self) -> None:
+        for w in self._watched:
+            try:
+                w.removeEventFilter(self)
+            except RuntimeError:  # already deleted by Qt
+                pass
+        self._watched = []
+
+    def _queue_relayout(self) -> None:
+        if self._relayout_queued or self._closed:
+            return
+        self._relayout_queued = True
+
+        def run() -> None:
+            self._relayout_queued = False
+            self._relayout()
+
+        QTimer.singleShot(0, run)
+
     def _target_rect(self) -> QRect:
         rect = QRect()
-        for w in STEPS[self._step].target(self._win):
+        widgets = STEPS[self._step].target(self._win)
+        self._follow(widgets)
+        for w in widgets:
             r = QRect(w.mapTo(self._win, QPoint(0, 0)), w.size())
             rect = r if rect.isNull() else rect.united(r)
         if rect.isNull():
@@ -572,6 +614,13 @@ class TourOverlay(QWidget):
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:
         if obj is self._win and event.type() in (QEvent.Type.Resize, QEvent.Type.Show):
             QTimer.singleShot(0, lambda: self._relayout(force=True))
+        elif obj in self._watched and event.type() in (
+            QEvent.Type.Move,
+            QEvent.Type.Resize,
+            QEvent.Type.Show,
+            QEvent.Type.Hide,
+        ):
+            self._queue_relayout()
         return False
 
     def paintEvent(self, _e) -> None:

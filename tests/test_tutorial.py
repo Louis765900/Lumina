@@ -220,3 +220,27 @@ def test_tour_follows_window_resizes(qapp, window, tmp_path):
     assert tour.geometry() == window.rect()
     assert window.rect().contains(tour._card.geometry())
     assert tour._card.width() <= 600
+
+
+def test_card_follows_a_target_that_moves_after_placement(qapp, window, tmp_path):
+    """A layout that settles late (Windows fonts) moves the circled button: the
+    card must follow at once, without waiting for the periodic check."""
+    window.start_tour(resume=False, settings_path=tmp_path / "settings.json")
+    tour = window._tour
+    for _ in range(len(STEPS) - 1):
+        tour.next()
+    _pump(qapp, 400)
+    tour._watch.stop()  # only the move events may trigger the new layout
+    btn = window.screen_widget(2)._recover_btn
+    holder = btn.parentWidget()
+    lay = holder.layout()
+    m = lay.contentsMargins()
+    before = btn.mapTo(window, btn.rect().topLeft())
+    lay.setContentsMargins(m.left(), m.top(), m.right() + 260, m.bottom())
+    holder.setMinimumHeight(holder.height() + 70)
+    _pump(qapp, 60)
+    after = btn.mapTo(window, btn.rect().topLeft())
+    assert after != before, "the test did not move the button"
+    target = QRect(tour.mapFrom(window, after), btn.size())
+    assert tour._avoid.contains(target)
+    assert not tour._card.geometry().intersects(tour._avoid)
