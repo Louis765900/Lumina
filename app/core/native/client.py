@@ -104,6 +104,9 @@ class NativeScanClient:
         repo_root = Path(__file__).resolve().parents[3]
         return repo_root / "native" / "lumina_scan" / "target" / "release" / binary
 
+    def command(self) -> list[str]:
+        return self._helper_command or [str(self.helper_path())]
+
     def scan_candidates(
         self,
         source: NativeSource,
@@ -270,7 +273,7 @@ class NativeScanClient:
             self._cleanup_process(proc)
 
     def _start_process(self) -> subprocess.Popen[str]:
-        cmd = self._helper_command or [str(self.helper_path())]
+        cmd = self.command()
         creationflags = 0
         if os.name == "nt":
             creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -335,7 +338,9 @@ class NativeScanClient:
                 proc.wait(timeout=self._cleanup_timeout_s)
             except subprocess.TimeoutExpired:
                 proc.kill()
-                proc.wait(timeout=self._cleanup_timeout_s)
+                # A process stuck in a disk read only ends when the read does.
+                with suppress(subprocess.TimeoutExpired):
+                    proc.wait(timeout=self._cleanup_timeout_s)
 
     def _handle_critical(
         self,

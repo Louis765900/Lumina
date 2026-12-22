@@ -5,6 +5,9 @@ use serde::{Deserialize, Serialize};
 pub enum InputCommand {
     Scan(ScanCommand),
     Stop(StopCommand),
+    StreamOpen(StreamOpenCommand),
+    StreamData(StreamDataCommand),
+    StreamClose(StreamCloseCommand),
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -19,6 +22,28 @@ pub struct ScanCommand {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct StopCommand {
+    pub request_id: String,
+}
+
+/// Opens a stream: the caller reads the source (a physical disk) and sends its
+/// blocks, the helper only searches them.
+#[derive(Debug, Clone, Deserialize)]
+pub struct StreamOpenCommand {
+    pub request_id: String,
+    pub signatures: Vec<SignatureSpec>,
+    pub candidate_batch_size: Option<usize>,
+}
+
+/// One block. The JSON line is followed by exactly `length` raw bytes.
+#[derive(Debug, Clone, Deserialize)]
+pub struct StreamDataCommand {
+    pub request_id: String,
+    pub offset: u64,
+    pub length: usize,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct StreamCloseCommand {
     pub request_id: String,
 }
 
@@ -41,6 +66,7 @@ pub struct SignatureSpec {
 pub enum ScanEvent {
     Progress(ProgressEvent),
     Candidates(CandidatesEvent),
+    BlockDone(BlockDoneEvent),
     Finished(FinishedEvent),
     Error(ErrorEvent),
 }
@@ -66,6 +92,15 @@ pub struct CandidateItem {
     pub offset: u64,
     pub signature_id: String,
     pub ext: String,
+}
+
+/// Every candidate of the block at `offset` has been sent.
+#[derive(Debug, Clone, Serialize)]
+pub struct BlockDoneEvent {
+    pub request_id: String,
+    pub offset: u64,
+    pub length: usize,
+    pub candidates: u64,
 }
 
 #[derive(Debug, Clone, Serialize)]

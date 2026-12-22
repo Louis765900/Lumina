@@ -331,10 +331,9 @@ class ScanWorker(QThread):
         dedup_check,
         pct_base: int,
         pct_scale: int,
+        **resume,
     ) -> None:
-        local_batch: list[dict] = []
-        last_emit = time.monotonic()
-        last_checkpoint = time.monotonic()
+        on_file, flush = self._live_batches()
 
         def _on_progress(pct: int) -> None:
             self._pause_event.wait()
@@ -342,20 +341,8 @@ class ScanWorker(QThread):
                 self.progress.emit(pct_base + pct * pct_scale // 100)
 
         def _on_file(info: dict) -> None:
-            nonlocal local_batch, last_emit, last_checkpoint
             self._pause_event.wait()
-            info = self._prepare_file_info(info)
-            with self._lock:
-                self._found_files.append(info)
-            local_batch.append(info)
-            now = time.monotonic()
-            if len(local_batch) >= 50 or (now - last_emit) > 0.2:
-                self.files_batch_found.emit(list(local_batch))
-                local_batch.clear()
-                last_emit = now
-            if now - last_checkpoint >= self._CHECKPOINT_INTERVAL:
-                self._save_checkpoint()
-                last_checkpoint = now
+            on_file(info)
 
         carver.scan(
             raw_dev,
@@ -363,16 +350,132 @@ class ScanWorker(QThread):
             file_found_cb=_on_file,
             stop_flag=self._should_stop_scan,
             dedup_check=dedup_check,
+            **resume,
         )
+        flush()
 
-        if local_batch:
-            self.files_batch_found.emit(local_batch)
+    def _live_batches(self):
+        """
+        ``(on_file, flush)``: files are kept, sent to the screen in small
+        batches and saved to the checkpoint every minute.
+        """
+        local_batch: list[dict] = []
+        last_emit = time.monotonic()
+        last_checkpoint = time.monotonic()
+
+        def _flush() -> None:
+            if local_batch:
+                self.files_batch_found.emit(list(local_batch))
+                local_batch.clear()
+
+        def _on_file(info: dict) -> None:
+            nonlocal last_emit, last_checkpoint
+            info = self._prepare_file_info(info)
+            with self._lock:
+                self._found_files.append(info)
+            local_batch.append(info)
+            now = time.monotonic()
+            if len(local_batch) >= 50 or (now - last_emit) > 0.2:
+                _flush()
+                last_emit = now
+            if now - last_checkpoint >= self._CHECKPOINT_INTERVAL:
+                self._save_checkpoint()
+                last_checkpoint = now
+
+        return _on_file, _flush
+
+    def _run_native_device(
+        self,
+        *,
+        raw_path: str,
+        carver,
+        dedup_check,
+        pct_base: int,
+        pct_scale: int,
+        allow_python: bool,
+    ) -> bool:
+        """
+        Physical disk or volume with the Rust engine. Files show up as they are
+        found and stay if the disk is unplugged or stops answering. Returns
+        False when the scan ended early (the reason has been shown).
+        """
+        from app.core.native.stream import NativeStreamError, carve_device
+
+        on_file, flush = self._live_batches()
+        counter: dict[str, int] = {}
+        claims = ClaimSet()
+        last_notice = 0.0
+
+        def _on_progress(pct: int) -> None:
+            if not self._stop_requested:
+                self.progress.emit(pct_base + pct * pct_scale // 100)
+
+        def _on_bad(offset: int, zones: int) -> None:
+            nonlocal last_notice
+            now = time.monotonic()
+            if zones > 1 and now - last_notice < 1.0:
+                return
+            last_notice = now
+            self.status_text.emit(
+                f"Zone illisible à {offset / 1e9:.1f} Go : elle est sautée. Si le disque est "
+                "abîmé, faites d'abord une image du disque (Outils)."
+            )
+
+        self.status_text.emit("Moteur natif rapide — lecture directe du disque.")
+        try:
+            summary = carve_device(
+                raw_path,
+                carver,
+                on_file=on_file,
+                on_progress=_on_progress,
+                on_bad=_on_bad,
+                stop_flag=lambda: self._stop_requested,
+                pause_flag=self.is_paused,
+                dedup_check=dedup_check,
+                counter=counter,
+                claims=claims,
+            )
+        except NativeStreamError as exc:
+            flush()
+            if self._stop_requested:
+                return True
+            if not allow_python:
+                raise
+            _log.warning(
+                "[ScanWorker] Native engine failed at %d; continuing with Python: %s",
+                exc.resume_offset,
+                exc,
+            )
+            self.status_text.emit("Moteur natif interrompu — suite avec le moteur Python.")
+            self._run_python_carving(
+                raw_path,
+                carver,
+                dedup_check,
+                pct_base,
+                pct_scale,
+                start_offset=exc.resume_offset,
+                counter=counter,
+                claims=claims,
+            )
+            return True
+        flush()
+        if summary.end in ("lost", "stalled"):
+            why = (
+                "Le disque a été débranché"
+                if summary.end == "lost"
+                else "Le disque ne répond plus"
+            )
+            self.error.emit(
+                f"{why} après {summary.bytes_scanned / 1e9:.1f} Go. Les fichiers déjà trouvés "
+                "sont gardés. Pour un disque abîmé, faites d'abord une image (Outils)."
+            )
+            return False
+        return True
 
     def _run_native_carving(
         self,
         *,
         raw_path: str,
-        is_image: bool,
         carver,
         dedup_check,
         pct_base: int,
@@ -381,14 +484,8 @@ class ScanWorker(QThread):
         from app.core.native.client import NativeScanClient
         from app.core.native.protocol import NativeCandidate, NativeSignature, NativeSource
 
-        if is_image:
-            size_bytes = Path(raw_path).stat().st_size
-            source_kind = "image"
-        else:
-            size_bytes = self._disk.get("size_bytes", 0)
-            source_kind = "device"
-
-        source = NativeSource(kind=source_kind, path=raw_path, size_bytes=size_bytes)
+        size_bytes = Path(raw_path).stat().st_size
+        source = NativeSource(kind="image", path=raw_path, size_bytes=size_bytes)
         signatures = [
             NativeSignature(signature_id, ext, header)
             for signature_id, ext, header in carver.native_signature_records()
@@ -668,14 +765,23 @@ class ScanWorker(QThread):
 
         if engine in {"auto", "native"}:
             try:
-                self._run_native_carving(
+                if is_image_source:
+                    self._run_native_carving(
+                        raw_path=raw_dev,
+                        carver=carver,
+                        dedup_check=dedup_check,
+                        pct_base=pct_base,
+                        pct_scale=pct_scale,
+                    )
+                elif not self._run_native_device(
                     raw_path=raw_dev,
-                    is_image=is_image_source,
                     carver=carver,
                     dedup_check=dedup_check,
                     pct_base=pct_base,
                     pct_scale=pct_scale,
-                )
+                    allow_python=engine == "auto",
+                ):
+                    return
 
             except Exception as exc:
                 if self._stop_requested:

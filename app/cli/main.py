@@ -246,6 +246,56 @@ def _emit_csv(files: list[dict], output_file: str | None) -> None:
 
 # ── scan ─────────────────────────────────────────────────────────────────────
 
+
+def _carve_sync(
+    raw: str, engine: str, *, progress_cb: Any, file_found_cb: Any, dedup_check: Any
+) -> None:
+    """Signature search with the Rust engine, or the Python one without it."""
+    from app.core.file_carver import ClaimSet, FileCarver
+    from app.core.native.client import NativeScanError
+    from app.core.native.stream import NativeStreamError, carve_device
+
+    carver = FileCarver()
+    counter: dict[str, int] = {}
+    claims = ClaimSet()
+    start = 0
+    if engine != "python":
+        try:
+            summary = carve_device(
+                raw,
+                carver,
+                on_file=file_found_cb,
+                on_progress=progress_cb,
+                stop_flag=_stop_event.is_set,
+                dedup_check=dedup_check,
+                counter=counter,
+                claims=claims,
+            )
+            if summary.end in ("lost", "stalled"):
+                raise OSError(summary.message)
+            if summary.bad_zones:
+                print(
+                    f"{summary.bad_zones} unreadable zone(s), {summary.bad_bytes} bytes skipped.",
+                    file=sys.stderr,
+                )
+            return
+        except NativeScanError as exc:
+            if engine == "native":
+                raise OSError(str(exc)) from exc
+            start = exc.resume_offset if isinstance(exc, NativeStreamError) else 0
+            print(f"Rust engine unavailable, using Python: {exc}", file=sys.stderr)
+    carver.scan(
+        raw,
+        progress_cb=progress_cb,
+        file_found_cb=file_found_cb,
+        stop_flag=_stop_event.is_set,
+        dedup_check=dedup_check,
+        start_offset=start,
+        counter=counter,
+        claims=claims,
+    )
+
+
 def _run_scan_sync(
     source: str,
     scan_mode: str,
@@ -262,7 +312,6 @@ def _run_scan_sync(
     Uses FileCarver + fs_parser directly, bypassing ScanWorker/QThread.
     """
     from app.core.dedup import _DedupIndex, claimed_runs
-    from app.core.file_carver import FileCarver
     from app.core.fs_parser import detect_fs
     from app.core.platform import PLATFORM, to_raw_device
     from app.modules import get_module_registry
@@ -337,14 +386,12 @@ def _run_scan_sync(
 
         # Phase 2: carving (deep scan only)
         if scan_mode == "deep":
-            carver = FileCarver()
-            dedup_check = dedup.overlaps if fs_ok else None
-            carver.scan(
+            _carve_sync(
                 raw,
+                engine,
                 progress_cb=lambda p: _progress(20 + p * 80 // 100),
                 file_found_cb=_file_found,
-                stop_flag=_stop,
-                dedup_check=dedup_check,
+                dedup_check=dedup.overlaps if fs_ok else None,
             )
     except KeyboardInterrupt:
         was_interrupted = True

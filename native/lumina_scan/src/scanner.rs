@@ -8,7 +8,8 @@ use crate::{
     control::StopControl,
     errors::ScanError,
     protocol::{
-        CandidateItem, CandidatesEvent, FinishedEvent, ProgressEvent, ScanCommand, ScanEvent,
+        BlockDoneEvent, CandidateItem, CandidatesEvent, FinishedEvent, ProgressEvent, ScanCommand,
+        ScanEvent, StreamOpenCommand,
     },
     signatures::CompiledSignatures,
 };
@@ -257,6 +258,91 @@ where
     Ok(summary)
 }
 
+/// Signature search over blocks sent by the caller.
+///
+/// Used for physical disks: one process reads the disk, once and in order, and
+/// keeps the recent blocks in memory to check the candidates. Blocks normally
+/// follow each other; after a jump the signatures are not searched across it.
+pub struct StreamScan {
+    request_id: String,
+    signatures: CompiledSignatures,
+    batch: CandidateBatch,
+    control: StopControl,
+    overlap: Vec<u8>,
+    boundary: Vec<u8>,
+    expected_offset: Option<u64>,
+    bytes_scanned: u64,
+    candidates: u64,
+    busy: Duration,
+}
+
+impl StreamScan {
+    pub fn open(command: StreamOpenCommand) -> Result<Self, ScanError> {
+        let signatures =
+            CompiledSignatures::from_specs_leftmost_first(&command.signatures, MAX_OVERLAP_SIZE)?;
+        let batch_size = command
+            .candidate_batch_size
+            .unwrap_or(DEFAULT_BATCH_SIZE)
+            .max(1);
+        Ok(Self {
+            batch: CandidateBatch::new(command.request_id.clone(), batch_size),
+            request_id: command.request_id,
+            signatures,
+            control: StopControl::new(),
+            overlap: Vec::new(),
+            boundary: Vec::new(),
+            expected_offset: None,
+            bytes_scanned: 0,
+            candidates: 0,
+            busy: Duration::ZERO,
+        })
+    }
+
+    pub fn block<F>(&mut self, offset: u64, data: &[u8], emit: &mut F) -> Result<(), ScanError>
+    where
+        F: FnMut(ScanEvent) -> Result<(), ScanError>,
+    {
+        let started = Instant::now();
+        if self.expected_offset != Some(offset) {
+            self.overlap.clear();
+        }
+        let scan = scan_leftmost_no_copy_chunk(
+            &self.signatures,
+            &mut self.batch,
+            emit,
+            &self.control,
+            &self.overlap,
+            &mut self.boundary,
+            data,
+            offset,
+        )?;
+        self.batch.flush(emit)?;
+        update_overlap_from_chunk(&mut self.overlap, self.signatures.overlap_size(), data);
+        self.expected_offset = Some(offset + data.len() as u64);
+        self.bytes_scanned += data.len() as u64;
+        self.candidates += scan.candidates;
+        self.busy += started.elapsed();
+        emit(ScanEvent::BlockDone(BlockDoneEvent {
+            request_id: self.request_id.clone(),
+            offset,
+            length: data.len(),
+            candidates: scan.candidates,
+        }))
+    }
+
+    /// Final event. `mbps` is the speed of the search alone.
+    pub fn finish(self) -> ScanEvent {
+        ScanEvent::Finished(FinishedEvent {
+            request_id: self.request_id,
+            bytes_scanned: self.bytes_scanned,
+            candidates: self.candidates,
+            duration_ms: self.busy.as_millis(),
+            mbps: mbps(self.bytes_scanned, self.busy),
+            stopped: false,
+        })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct ChunkScan {
     candidates: u64,
@@ -451,6 +537,100 @@ fn mbps(bytes_scanned: u64, duration: Duration) -> f64 {
         return 0.0;
     }
     (bytes_scanned as f64 / (1024.0 * 1024.0)) / secs
+}
+
+#[cfg(test)]
+mod stream_tests {
+    use super::*;
+    use crate::protocol::SignatureSpec;
+
+    fn open() -> StreamScan {
+        let sig = |id: &str, hex: &str| SignatureSpec {
+            signature_id: id.to_string(),
+            ext: ".x".to_string(),
+            header_hex: hex.to_string(),
+        };
+        StreamScan::open(StreamOpenCommand {
+            request_id: "s".to_string(),
+            signatures: vec![sig("abc", "414243"), sig("abcde", "4142434445")],
+            candidate_batch_size: Some(2),
+        })
+        .unwrap()
+    }
+
+    fn run(blocks: &[(u64, &[u8])]) -> (Vec<(u64, String)>, Vec<ScanEvent>) {
+        let mut scan = open();
+        let mut events = Vec::new();
+        for (offset, data) in blocks {
+            scan.block(*offset, data, &mut |e| {
+                events.push(e);
+                Ok(())
+            })
+            .unwrap();
+        }
+        events.push(scan.finish());
+        let mut hits = Vec::new();
+        for e in &events {
+            if let ScanEvent::Candidates(c) = e {
+                hits.extend(c.items.iter().map(|i| (i.offset, i.signature_id.clone())));
+            }
+        }
+        (hits, events)
+    }
+
+    #[test]
+    fn finds_a_signature_split_between_blocks() {
+        let (hits, _) = run(&[(1000, b"xxABC"), (1005, b"DEyyABC")]);
+        assert_eq!(
+            hits,
+            vec![
+                (1002, "abc".to_string()),
+                (1002, "abcde".to_string()),
+                (1009, "abc".to_string())
+            ]
+        );
+    }
+
+    #[test]
+    fn does_not_join_blocks_across_a_jump() {
+        let (hits, _) = run(&[(0, b"xxAB"), (4096, b"CDE")]);
+        assert!(hits.is_empty());
+    }
+
+    #[test]
+    fn small_blocks_find_the_same_hits_as_one_block() {
+        let data = b"..ABCDE...ABC..AABCDEABCDEAB";
+        let (whole, _) = run(&[(0, data)]);
+        let pieces: Vec<(u64, &[u8])> = data
+            .chunks(3)
+            .enumerate()
+            .map(|(i, c)| (i as u64 * 3, c))
+            .collect();
+        let (split, _) = run(&pieces);
+        for hit in whole {
+            assert!(split.contains(&hit), "missing {hit:?}");
+        }
+    }
+
+    #[test]
+    fn block_done_follows_its_candidates_and_finish_counts_all() {
+        let (_, events) = run(&[(0, b"ABCABCABC"), (9, b"....")]);
+        let last_candidates = events
+            .iter()
+            .position(
+                |e| matches!(e, ScanEvent::BlockDone(b) if b.offset == 0 && b.candidates == 3),
+            )
+            .unwrap();
+        assert!(events[..last_candidates]
+            .iter()
+            .all(|e| matches!(e, ScanEvent::Candidates(_))));
+        match events.last().unwrap() {
+            ScanEvent::Finished(f) => {
+                assert_eq!((f.bytes_scanned, f.candidates, f.stopped), (13, 3, false))
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
 }
 
 #[cfg(test)]

@@ -1,8 +1,8 @@
-"""Native scan helper integration.
+"""Rust signature search.
 
-Phase 4 wires the strict JSONL client into ScanWorker for local image files
-only. Physical drives, VSS, and UI-visible native streaming are still out of
-scope.
+``client.py`` lets the helper scan an image file by itself. ``stream.py`` scans
+physical disks: Lumina reads the disk (``device.py``) and streams its blocks to
+the helper.
 """
 
 from app.core.native.client import (

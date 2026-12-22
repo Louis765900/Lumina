@@ -60,8 +60,15 @@ class NativeError:
     message: str
 
 
+@dataclass(frozen=True)
+class NativeBlockDone:
+    offset: int
+    length: int
+    candidates: int
+
+
 NativeEvent: TypeAlias = (
-    NativeProgress | NativeCandidateBatch | NativeFinished | NativeError
+    NativeProgress | NativeCandidateBatch | NativeBlockDone | NativeFinished | NativeError
 )
 
 
@@ -106,6 +113,45 @@ def build_scan_command(
         ),
     }
     return json.dumps(payload, separators=(",", ":"))
+
+
+def build_stream_open_command(
+    request_id: str,
+    signatures: Sequence[NativeSignature],
+    *,
+    candidate_batch_size: int = 512,
+) -> str:
+    if not signatures:
+        raise ProtocolError("at least one signature is required")
+    payload = {
+        "cmd": "stream_open",
+        "request_id": request_id,
+        "signatures": [
+            {"signature_id": sig.signature_id, "ext": sig.ext, "header_hex": sig.header.hex()}
+            for sig in signatures
+        ],
+        "candidate_batch_size": _positive_int("candidate_batch_size", candidate_batch_size),
+    }
+    return json.dumps(payload, separators=(",", ":"))
+
+
+def build_stream_data_command(request_id: str, offset: int, length: int) -> str:
+    """Header line of a block; the caller writes *length* raw bytes after it."""
+    if offset < 0:
+        raise ProtocolError("offset must be >= 0")
+    return json.dumps(
+        {
+            "cmd": "stream_data",
+            "request_id": request_id,
+            "offset": offset,
+            "length": _positive_int("length", length),
+        },
+        separators=(",", ":"),
+    )
+
+
+def build_stream_close_command(request_id: str) -> str:
+    return json.dumps({"cmd": "stream_close", "request_id": request_id}, separators=(",", ":"))
 
 
 def build_stop_command(request_id: str) -> str:
@@ -154,6 +200,14 @@ def parse_event_line(line: str, request_id: str) -> NativeEvent:
         return NativeCandidateBatch(
             batch_index=_required_int(obj, "batch_index"),
             items=items,
+        )
+
+    if event == "block_done":
+        _require_keys(obj, {"event", "request_id", "offset", "length", "candidates"})
+        return NativeBlockDone(
+            offset=_required_int(obj, "offset"),
+            length=_required_int(obj, "length"),
+            candidates=_required_int(obj, "candidates"),
         )
 
     if event == "finished":

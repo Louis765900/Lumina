@@ -30,7 +30,7 @@ fn parses_scan_command_jsonl() {
             assert_eq!(scan.signatures[0].signature_id, "png_89504e47");
             assert_eq!(scan.candidate_batch_size, Some(512));
         }
-        InputCommand::Stop(_) => panic!("expected scan command"),
+        _ => panic!("expected scan command"),
     }
 }
 
@@ -41,7 +41,7 @@ fn parses_stop_command_jsonl() {
 
     match command {
         InputCommand::Stop(stop) => assert_eq!(stop.request_id, "b1-001"),
-        InputCommand::Scan(_) => panic!("expected stop command"),
+        _ => panic!("expected stop command"),
     }
 }
 
@@ -61,4 +61,18 @@ fn serializes_candidates_batch_event() {
     assert!(json.contains(r#""event":"candidates""#));
     assert!(json.contains(r#""batch_index":3"#));
     assert!(json.contains(r#""offset":123"#));
+}
+
+#[test]
+fn stream_commands_deserialize() {
+    let data: InputCommand =
+        serde_json::from_str(r#"{"cmd":"stream_data","request_id":"r","offset":4096,"length":10}"#)
+            .unwrap();
+    match data {
+        InputCommand::StreamData(d) => assert_eq!((d.offset, d.length), (4096, 10)),
+        _ => panic!("expected stream_data"),
+    }
+    let close: InputCommand =
+        serde_json::from_str(r#"{"cmd":"stream_close","request_id":"r"}"#).unwrap();
+    assert!(matches!(close, InputCommand::StreamClose(_)));
 }

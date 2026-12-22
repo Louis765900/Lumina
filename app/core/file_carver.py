@@ -25,6 +25,7 @@ import threading
 from collections.abc import Callable
 from typing import Any
 
+from app.core.platform import device_size
 from app.core.recovery import ensure_lumina_log
 from app.plugins.carvers._legacy_checks import CHECKS as LEGACY_CHECKS
 from app.plugins.carvers.base_plugin import BaseCarverPlugin
@@ -534,6 +535,11 @@ class FileCarver:
             for signature_id, (header, ext, _footer, _plugin) in self._signature_id_map.items()
         ]
 
+    def needs_footer(self, signature_id: str) -> bool:
+        """True when the end of the file is searched in the window itself."""
+        entry = self._signature_id_map.get(signature_id)
+        return entry is not None and entry[3] is None and entry[2] is not None
+
     def quick_reject(self, signature_id: str, data: bytes, idx: int) -> bool:
         """
         Cheap first look at a candidate (header bytes and the plugin's
@@ -685,10 +691,16 @@ class FileCarver:
         stop_flag: Callable[..., Any] | None = None,
         max_bytes: int | None = None,
         dedup_check: Callable[..., Any] | None = None,
+        start_offset: int = 0,
+        counter: dict[str, int] | None = None,
+        claims: ClaimSet | None = None,
     ) -> list[dict]:
         """
         Scan a raw device for known file signatures.
         Returns list of dicts: {name, type, offset, size_kb, device, integrity, source}
+
+        start_offset, counter, claims: take over a scan the native engine could
+            not finish, without finding or numbering its files again.
 
         dedup_check: optional callable (abs_offset: int, size_bytes: int) -> bool.
             If provided and returns True, the candidate is silently dropped (used
@@ -696,7 +708,7 @@ class FileCarver:
             the filesystem's metadata table).
         """
         found: list[dict] = []
-        counter: dict[str, int] = {}
+        counter = counter if counter is not None else {}
         dedup_count = 0
 
         _log.info("Scan start: %s", device)
@@ -715,12 +727,14 @@ class FileCarver:
         reject_count  = 0
         contained_count = 0
         lookahead = _LookaheadReader(device)
-        claims = ClaimSet()
+        claims = claims if claims is not None else ClaimSet()
 
         try:
             total_bytes = max_bytes or self._get_device_size(device)
             block_size  = _optimal_block_size(total_bytes)
-            bytes_read  = 0
+            bytes_read  = start_offset - start_offset % 4096
+            if bytes_read:
+                os.lseek(fd, bytes_read, os.SEEK_SET)
             overlap     = b""
             cancelled   = False
 
@@ -849,11 +863,8 @@ class FileCarver:
 
         def _seek() -> None:
             try:
-                tmp_fd = os.open(device, os.O_RDONLY | getattr(os, "O_BINARY", 0))
-                try:
-                    result[0] = os.lseek(tmp_fd, 0, os.SEEK_END)
-                finally:
-                    os.close(tmp_fd)
+                # Windows and macOS raw disks answer 0 to lseek(SEEK_END).
+                result[0] = device_size(device)
             except OSError:
                 result[0] = 0
 
