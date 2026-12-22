@@ -1183,7 +1183,7 @@ at their magic (257 / 32,769 bytes after the real start).
 - `main.py` is also the command line of the packages on Linux and macOS (`lumina scan …`).
 - `scripts/package.py deb|appimage|dmg`, `scripts/try_package.py` (version, native scan of a small image, real window). `lumina_linux.spec` drops GTK and kiosk plugins and leaves libstdc++, libgcc, fontconfig and freetype to the system.
 - Workflows: `packages.yml` (reusable: Windows, ubuntu-22.04 for an old glibc, macos-15 and macos-15-intel), called by `build.yml` and `release.yml`. Signing (SignPath, Developer ID + notarization) runs only for releases and only when the secrets of `docs/SIGNING.md` exist; a failed signature stops the release. Every file is attested.
-- Never write that Lumina is signed until `docs/SIGNING.md` says so. The macOS app has never been tried on a real Mac.
+- Never write that Lumina is signed until `docs/SIGNING.md` says so. The macOS app has only been tried on GitHub's Macs (Objectif 29), never by a user.
 - `QPushButton` in message boxes must not get a `min-width` in QSS: Qt then cuts longer texts.
 - Checked on a bare Ubuntu 24.04: `.deb` without Python installed, real polkit, normal user, loop disk (22 files, both engines identical, disk unchanged), AppImage with and without FUSE.
 

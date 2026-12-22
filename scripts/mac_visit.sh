@@ -117,8 +117,9 @@ for format in "MS-DOS FAT32" ExFAT HFS+ HFS+J APFS; do
     label="$name: $(basename "$photo")"
     [ "$(basename "$photo")" = photo-1.jpg ] && label="$label (deleted)"
     if [ $state = found ]; then ok "$label"; else bad "$label"; fi
-    # FAT forgets the first letter of a deleted name.
-    [ "$label" = "FAT32: photo-1.jpg (deleted)" ] && continue
+    # FAT forgets the first letter of a deleted name; HFS+ without a journal
+    # writes over the whole name.
+    case "$label" in "FAT32: "*deleted* | "HFSP: "*deleted*) continue ;; esac
     check "$label keeps its name" grep -q "Vacances/$(basename "$photo")" "$OUT/found-$name.txt"
   done
   hdiutil detach "$disk" -force > /dev/null

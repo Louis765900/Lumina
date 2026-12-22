@@ -246,7 +246,7 @@ Sans installation, utilisez `python -m app.cli.main` à la place.
 |---|---|
 | **Windows 10 / 11 (x64)** | ✅ Plateforme principale, testée en continu sur GitHub Actions |
 | **Linux** | 🧪 Paquets `.deb` et `.AppImage` avec la prochaine version. Essayés sur Ubuntu 24.04. |
-| **macOS** | 🗓️ Une application `.dmg` est en cours d'essai (puces Apple et Intel). La version Intel est vérifiée automatiquement sur un Mac de GitHub, pas encore par un utilisateur. La [version 1.1.0](https://github.com/Louis765900/Lumina/releases/tag/v1.1.0) contient une application expérimentale, non signée et peu testée. Rien n'est prévu sur le Mac App Store pour l'instant. |
+| **macOS** | 🗓️ Une application `.dmg` est en cours d'essai (puces Apple et Intel). Chaque version Intel est installée, lancée et essayée automatiquement sur un Mac de GitHub, mais pas encore par un utilisateur. La [version 1.1.0](https://github.com/Louis765900/Lumina/releases/tag/v1.1.0) contient une application expérimentale, non signée et peu testée. Rien n'est prévu sur le Mac App Store pour l'instant. |
 
 ## 🔧 Comment ça marche
 
