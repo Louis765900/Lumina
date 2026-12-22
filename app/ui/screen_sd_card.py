@@ -17,7 +17,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from app.ui.disk_refresh import DiskListWorker
+from app.ui.disk_refresh import DiskListWorker, start_and_keep
 from app.ui.glyphs import glyph
 from app.ui.palette import LINE, MUTED, SURFACE, TEXT
 from app.ui.widgets import PAGE_MARGIN, PageHeader, UsageBar, empty_state, icon_tile
@@ -132,16 +132,14 @@ class SdCardScreen(QWidget):
 
         self._refresh_btn.setEnabled(False)
 
-        self._disk_worker = DiskListWorker(self)
+        self._disk_worker = DiskListWorker()
         self._disk_worker.loaded.connect(self._on_disks_loaded)
         self._disk_worker.finished.connect(self._on_disk_worker_finished)
-        self._disk_worker.start()
+        start_and_keep(self._disk_worker)
 
     def _on_disk_worker_finished(self):
         self._refresh_btn.setEnabled(True)
-        if self._disk_worker:
-            self._disk_worker.deleteLater()
-            self._disk_worker = None
+        self._disk_worker = None
 
     def _on_disks_loaded(self, disks: list, _error: str):
         self._clear_layout()

@@ -20,7 +20,7 @@ from PyQt6.QtWidgets import (
 )
 
 from app.core.platform import log_dir
-from app.ui.disk_refresh import DiskListWorker
+from app.ui.disk_refresh import DiskListWorker, start_and_keep
 from app.ui.glyphs import glyph
 from app.ui.palette import ACCENT, ERR, LINE, MUTED, SUB, SURFACE, TEXT, WARN
 from app.ui.widgets import (
@@ -315,17 +315,15 @@ class HomeScreen(QWidget):
         self._clear_layout()
         self._add_disk_message("Recherche des disques…", "Lumina interroge les disques branchés.")
 
-        self._disk_worker = DiskListWorker(self)
+        self._disk_worker = DiskListWorker()
         self._disk_worker.loaded.connect(self._on_disks_loaded)
         self._disk_worker.finished.connect(self._on_disk_worker_finished)
-        self._disk_worker.start()
+        start_and_keep(self._disk_worker)
 
     def _on_disk_worker_finished(self):
         self._refresh_btn.setEnabled(True)
         self._refresh_btn.setText("Actualiser")
-        if self._disk_worker:
-            self._disk_worker.deleteLater()
-            self._disk_worker = None
+        self._disk_worker = None
 
     def _on_disks_loaded(self, disks: list, error: str):
         self._clear_layout()

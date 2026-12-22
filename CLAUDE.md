@@ -1191,7 +1191,7 @@ at their magic (257 / 32,769 bytes after the real start).
 
 - `scripts/mac_visit.sh` (last step of the macOS job of `packages.yml`, refuses to run outside GitHub): installs the `.dmg`, meets Gatekeeper, types the password of an account made for it, passes the setup, then recovers photos (one deleted) from FAT32, exFAT, HFS+, HFS+ journaled and APFS disks made by macOS. Screenshots and logs: artifact `visit-macos-*`.
 - `app/core/hfsplus.py` replaces the old HFS+ parser, whose offsets were wrong (it read the bitmap instead of the catalog, so no real volume ever listed a file). Live files, extents overflow, hard links; deleted files from the journal and from catalog nodes out of use, checked against the bitmap. Not read: files compressed by macOS, resource forks. `tests/hfsplus_builder.py` writes the synthetic volumes.
-- Qt aborts the program when a running `QThread` is deleted. `_disk_worker` is only cleared by its own `finished` slot, and a new listing waits for that; never test `isRunning()` there. A thread that may outlive its window is started with `start_and_keep()` (`app/ui/disk_refresh.py`). `main._leave()` ends with `os._exit`: a disk that does not answer must not hold the program. Tests: `tests/test_disk_listing_threads.py`.
+- Qt aborts the program when a running `QThread` is deleted. `_disk_worker` is only cleared by its own `finished` slot, and a new listing waits for that; never test `isRunning()` there. Listing threads have no Qt parent and are started with `start_and_keep()` (`app/ui/disk_refresh.py`), so they may outlive their window. `main._leave()` ends with `os._exit`: a disk that does not answer must not hold the program. Tests: `tests/test_disk_listing_threads.py`.
 
 ### Update policy
 

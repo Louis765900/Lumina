@@ -19,7 +19,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from app.ui.disk_refresh import DiskListWorker
+from app.ui.disk_refresh import DiskListWorker, start_and_keep
 from app.ui.palette import ERR, LINE, MUTED, OK, SUB, TEXT, WARN
 from app.ui.widgets import PAGE_MARGIN, Card, PageHeader, UsageBar, badge, icon_tile, section_title
 
@@ -223,10 +223,9 @@ class PartitionsScreen(QWidget):
         self._parts_msg = QLabel("Recherche des partitions…")
         self._parts_msg.setStyleSheet(f"color: {SUB}; font-size: 13px;")
         self._parts_lay.addWidget(self._parts_msg)
-        self._disk_worker: DiskListWorker | None = DiskListWorker(self)
+        self._disk_worker: DiskListWorker | None = DiskListWorker()
         self._disk_worker.loaded.connect(self._on_parts_loaded)
-        self._disk_worker.finished.connect(self._disk_worker.deleteLater)
-        self._disk_worker.start()
+        start_and_keep(self._disk_worker)
 
         lay.addStretch()
         scroll.setWidget(cw)

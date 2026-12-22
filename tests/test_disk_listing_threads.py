@@ -16,6 +16,7 @@ pytest.importorskip("PyQt6.QtWidgets")
 
 _START = """
 import gc, os, sys, time
+from PyQt6.QtCore import QEvent
 from PyQt6.QtWidgets import QApplication
 from app.core.disk_detector import DiskDetector
 app = QApplication([])
@@ -25,6 +26,7 @@ def turn(seconds):
     end = time.monotonic() + seconds
     while time.monotonic() < end:
         app.processEvents()
+        app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 """
 
 # The first listing is over, but the window has not heard of it yet.
@@ -49,6 +51,19 @@ gc.collect()
 turn(0.8)
 """
 
+# As the tests do: the window goes, the listings of its screens go on.
+_WINDOW_DELETED = """
+from app.ui.main_window import MainWindow
+window = MainWindow()
+window.show()
+turn(0.05)
+window.hide()
+window.deleteLater()
+del window
+gc.collect()
+turn({after})
+"""
+
 _QUIT = """
 import main
 from app.ui.main_window import MainWindow
@@ -66,9 +81,11 @@ main._leave(0)
         _REFRESH.format(module="screen_sd_card", screen="SdCardScreen", refresh="refresh"),
         _REFRESH.format(module="screen_repair", screen="RepairScreen", refresh="_load_disks"),
         _CLOSED_DIALOG,
+        _WINDOW_DELETED.format(after=1.5),
+        _WINDOW_DELETED.format(after=0.05),
         _QUIT,
     ],
-    ids=["home", "sd", "repair", "closed-dialog", "quit"],
+    ids=["home", "sd", "repair", "closed-dialog", "window-deleted", "exit-while-listing", "quit"],
 )
 def test_no_abort(code: str, tmp_path: Path):
     env = {

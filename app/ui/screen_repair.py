@@ -21,7 +21,7 @@ from PyQt6.QtWidgets import (
 )
 
 from app.core.platform import PLATFORM, fsck_command
-from app.ui.disk_refresh import DiskListWorker
+from app.ui.disk_refresh import DiskListWorker, start_and_keep
 from app.ui.palette import ERR, LINE, OK, SUB, SURFACE2, TEXT, WARN
 from app.ui.widgets import PAGE_MARGIN, Card, PageHeader, icon_tile, muted, section_title
 
@@ -244,15 +244,13 @@ class RepairScreen(QWidget):
         self._disk_combo.clear()
         self._disk_combo.addItem("Recherche des disques...")
 
-        self._disk_worker = DiskListWorker(self)
+        self._disk_worker = DiskListWorker()
         self._disk_worker.loaded.connect(self._on_disks_loaded)
         self._disk_worker.finished.connect(self._on_disk_worker_finished)
-        self._disk_worker.start()
+        start_and_keep(self._disk_worker)
 
     def _on_disk_worker_finished(self):
-        if self._disk_worker:
-            self._disk_worker.deleteLater()
-            self._disk_worker = None
+        self._disk_worker = None
 
     def _on_disks_loaded(self, disks: list, error: str):
         self._disks = disks
