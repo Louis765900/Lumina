@@ -33,9 +33,10 @@ numéros de version suivent [Semantic Versioning](https://semver.org/lang/fr/).
 - Linux : paquets `.deb` et `.AppImage`. Lumina demande lui-même le mot de passe
   administrateur, liste aussi les volumes non montés, et les fichiers récupérés
   appartiennent à l'utilisateur.
-- macOS : application `.dmg` pour les puces Apple et Intel. La version Intel est
-  essayée automatiquement sur un Mac de GitHub, avec récupération de photos sur
-  cinq types de disques ; elle attend encore l'essai d'un utilisateur.
+- macOS : application `.dmg` pour les puces Apple et Intel. Les deux sont
+  essayées automatiquement sur de vrais Mac chez GitHub, avec récupération de
+  photos sur cinq types de disques ; elles attendent encore l'essai d'un
+  utilisateur.
 - Chaque fichier publié reçoit une attestation GitHub. La signature Windows
   (SignPath) et Apple est prête et démarrera avec les certificats, voir
   `docs/SIGNING.md`.
