@@ -34,14 +34,19 @@ xattr -r -w com.apple.quarantine "0081;00000000;Safari;" /Applications/Lumina.ap
 open /Applications/Lumina.app &
 sleep 12
 shot 01-gatekeeper
-ui 'key code 53'
+# "Done": the button that Return presses puts Lumina in the trash.
+ui 'tell process "CoreServicesUIAgent" to click button "Done" of window 1'
+sleep 2
+pkill -x CoreServicesUIAgent
+check "Lumina is still installed" test -x "$PROGRAM"
+# What "Open Anyway" does in the system settings.
 xattr -dr com.apple.quarantine /Applications/Lumina.app
 
 echo "== Launch, then ask for the rights"
 open /Applications/Lumina.app
 sleep 8
 shot 02-rights
-check "starts without the rights" pgrep -xq Lumina
+check "starts without the rights" pgrep -x Lumina
 ui 'tell process "Lumina" to set frontmost to true'
 ui 'key code 36'
 sleep 6
@@ -68,7 +73,7 @@ sleep 1
 ui 'tell process "Lumina" to click (first button of window 1 whose name is "Continuer")'
 sleep 8
 shot 06-home
-check "the administrator window stays open" pgrep -xq Lumina
+check "the administrator window stays open" pgrep -x Lumina
 ls -laR "$HOME/Library/Application Support/Lumina" "$HOME/Library/Logs/Lumina" | tee "$OUT/files.txt"
 sudo pkill -x Lumina
 cp "$HOME/Library/Logs/Lumina/"*.log "$OUT/" 2>/dev/null

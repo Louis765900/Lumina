@@ -166,7 +166,7 @@ L'application Mac est en cours d'essai et arrivera sur la même page. Il y a deu
 `arm64.dmg` pour les puces Apple (M1 et suivantes), `x86_64.dmg` pour les Mac Intel. Il faut macOS 13 ou plus récent.
 
 1. Ouvrez le fichier `.dmg`, puis glissez Lumina dans **Applications**.
-2. Lancez Lumina. macOS le bloque la première fois, car il n'est pas encore validé par Apple.
+2. Lancez Lumina. macOS le bloque la première fois, car il n'est pas encore validé par Apple. Cliquez sur **Terminé**, surtout pas sur **Placer dans la corbeille**.
 3. Allez dans **Réglages Système** → **Confidentialité et sécurité** → **Ouvrir quand même**.
 
 ### Depuis le code source
