@@ -4,7 +4,14 @@ Les changements notables de Lumina sont listés ici, du plus récent au plus anc
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et les
 numéros de version suivent [Semantic Versioning](https://semver.org/lang/fr/).
 
-## [Non publié]
+## [2.0.0] — 2026-12-22
+
+Première version stable de Lumina 2. Elle a été éprouvée sur un vrai
+sauvetage : un disque Maxtor IDE de 2001, branché par un adaptateur USB, copié
+en image puis analysé ; 13 865 photos et vidéos ont été récupérées. Par rapport
+à la 2.0.0-rc2 : une interface entièrement nouvelle, la protection du disque
+pendant la copie, la copie des photos et vidéos en premier, et de nombreuses
+corrections trouvées pendant ce sauvetage.
 
 ### Ajouté
 
@@ -40,6 +47,18 @@ numéros de version suivent [Semantic Versioning](https://semver.org/lang/fr/).
 - Chaque fichier publié reçoit une attestation GitHub. La signature Windows
   (SignPath) et Apple est prête et démarrera avec les certificats, voir
   `docs/SIGNING.md`.
+- Bouton « Protéger le disque » dans « Créer une image disque » (Windows) :
+  Lumina retire la lettre du vieux disque et empêche Windows de l'ouvrir tout
+  seul pendant la copie, pour que l'Explorateur ne le bloque plus et ne le
+  fatigue plus. Tout est rétabli à la fermeture de la fenêtre (ou au
+  lancement suivant après un plantage).
+- « Copier d'abord les photos et les vidéos » (coché par défaut) dans « Créer
+  une image disque » : Lumina lit la liste des fichiers du disque (FAT, NTFS…),
+  copie les photos et les vidéos, puis les documents, et seulement ensuite le
+  reste du disque. Sur un disque qui peut lâcher, l'essentiel est sauvé en
+  premier ; rien n'est lu deux fois et une copie arrêtée reprend où elle en
+  était. En ligne de commande : `lumina image --photos-first`.
+- Le journal de la copie note la durée de chaque erreur de lecture.
 
 ### Changé
 
@@ -48,31 +67,6 @@ numéros de version suivent [Semantic Versioning](https://semver.org/lang/fr/).
   pour les réseaux sociaux.
 - Le slogan « Gratuit jusqu'au dernier fichier. » apparaît dans la bannière et
   dans l'assistant de premier lancement.
-
-### Corrigé
-
-- Lumina pouvait se fermer brutalement au démarrage, en quittant ou en fermant la
-  copie de disque pendant une recherche des disques.
-- Rien n'est plus écrit sur le disque source : un dossier vide pouvait y être
-  créé avant que Lumina refuse la destination, ou quand le dossier de
-  récupération par défaut s'y trouvait.
-- Le texte des boutons des messages n'est plus coupé, et trois disques tiennent
-  côte à côte dans la fenêtre.
-- Ligne de commande : l'option `--engine` était ignorée.
-- Écran des résultats dans une fenêtre étroite : les onglets de filtre, la
-  case « Masquer les fichiers système » et le sous-titre ne sont plus coupés.
-
-## [2.0.0] — 2026-12-21
-
-Première version stable de Lumina 2. Elle a été éprouvée sur un vrai
-sauvetage : un disque Maxtor IDE de 2001, branché par un adaptateur USB, copié
-en image puis analysé ; 13 865 photos et vidéos ont été récupérées. Par rapport
-à la 2.0.0-rc2 : une interface entièrement nouvelle, la protection du disque
-pendant la copie, la copie des photos et vidéos en premier, et de nombreuses
-corrections trouvées pendant ce sauvetage.
-
-### Changé
-
 - Nouvelle interface, refaite de A à Z : thème clair et sobre, coins
   légèrement arrondis, une seule couleur d'accent. La fenêtre utilise
   désormais la vraie barre de titre du système (logo, réduire, agrandir,
@@ -91,23 +85,18 @@ corrections trouvées pendant ce sauvetage.
 - Captures d'écran et animations du README refaites avec la nouvelle
   interface.
 
-### Ajouté
-
-- Bouton « Protéger le disque » dans « Créer une image disque » (Windows) :
-  Lumina retire la lettre du vieux disque et empêche Windows de l'ouvrir tout
-  seul pendant la copie, pour que l'Explorateur ne le bloque plus et ne le
-  fatigue plus. Tout est rétabli à la fermeture de la fenêtre (ou au
-  lancement suivant après un plantage).
-- « Copier d'abord les photos et les vidéos » (coché par défaut) dans « Créer
-  une image disque » : Lumina lit la liste des fichiers du disque (FAT, NTFS…),
-  copie les photos et les vidéos, puis les documents, et seulement ensuite le
-  reste du disque. Sur un disque qui peut lâcher, l'essentiel est sauvé en
-  premier ; rien n'est lu deux fois et une copie arrêtée reprend où elle en
-  était. En ligne de commande : `lumina image --photos-first`.
-- Le journal de la copie note la durée de chaque erreur de lecture.
-
 ### Corrigé
 
+- Lumina pouvait se fermer brutalement au démarrage, en quittant ou en fermant la
+  copie de disque pendant une recherche des disques.
+- Rien n'est plus écrit sur le disque source : un dossier vide pouvait y être
+  créé avant que Lumina refuse la destination, ou quand le dossier de
+  récupération par défaut s'y trouvait.
+- Le texte des boutons des messages n'est plus coupé, et trois disques tiennent
+  côte à côte dans la fenêtre.
+- Ligne de commande : l'option `--engine` était ignorée.
+- Écran des résultats dans une fenêtre étroite : les onglets de filtre, la
+  case « Masquer les fichiers système » et le sous-titre ne sont plus coupés.
 - « Scan interrompu détecté » : répondre « Oui » ne double plus les
   fichiers. L'analyse repart du début ; les fichiers de l'analyse
   interrompue qu'elle retrouve ne sont plus listés deux fois.
