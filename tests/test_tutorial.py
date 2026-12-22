@@ -244,3 +244,30 @@ def test_card_follows_a_target_that_moves_after_placement(qapp, window, tmp_path
     target = QRect(tour.mapFrom(window, after), btn.size())
     assert tour._avoid.contains(target)
     assert not tour._card.geometry().intersects(tour._avoid)
+
+
+def test_card_is_placed_again_when_it_grows(qapp, window, tmp_path):
+    """Text that wraps onto one more line (Windows fonts) makes the card taller
+    after it was placed: it must not grow over the circled element."""
+    from app.ui import tutorial
+
+    window.start_tour(resume=False, settings_path=tmp_path / "settings.json")
+    tour = window._tour
+    for _ in range(len(STEPS) - 1):
+        tour.next()
+    _pump(qapp, 400)
+    card = tour._card
+    real_fit = tutorial._LumiCard.fit
+
+    def taller(self, width):
+        w, h = real_fit(self, width)
+        self.setFixedHeight(h + 40)
+        return w, h + 40
+
+    tour._watch.stop()
+    try:
+        tutorial._LumiCard.fit = taller
+        tour._relayout()
+    finally:
+        tutorial._LumiCard.fit = real_fit
+    assert not card.geometry().intersects(tour._avoid)

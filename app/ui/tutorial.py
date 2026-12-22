@@ -388,6 +388,7 @@ class TourOverlay(QWidget):
         # The circled widget and its parents: a move or resize of any of them
         # (a layout settling after the screen change) moves the card at once.
         self._watched: list[QWidget] = []
+        self._card_size: tuple[int, int] = (0, 0)
         self._relayout_queued = False
 
         window.installEventFilter(self)
@@ -560,9 +561,12 @@ class TourOverlay(QWidget):
                 ring = QRectF(target).adjusted(-_PAD, -_PAD, _PAD, _PAD)
                 avoid = ring.toAlignedRect()
 
-        if not force and ring == self._ring_to and avoid == self._avoid and self._card.isVisible():
+        # fit() can return a new height once the labels know their real width
+        # (text wrapping differs between platforms): place the card again then.
+        same = ring == self._ring_to and avoid == self._avoid and size == self._card_size
+        if not force and same and self._card.isVisible():
             return
-        self._ring_to, self._avoid = ring, avoid
+        self._ring_to, self._avoid, self._card_size = ring, avoid, size
         if self._anim.state() != QVariantAnimation.State.Running:
             self._ring = QRectF(ring)
 
