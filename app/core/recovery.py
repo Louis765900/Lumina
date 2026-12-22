@@ -7,10 +7,11 @@ from dataclasses import dataclass
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-from app.core.platform import app_dir
+from app.core.platform import PLATFORM, make_dirs
+from app.core.platform import log_dir as default_log_dir
+from app.core.posix_disks import writes_on_source
 from app.core.settings import load_settings, save_settings
 
-_DEFAULT_LOG_DIR = Path(app_dir()) / "logs"
 _LOG_FORMAT = "%(asctime)s [%(levelname)s] %(name)s: %(message)s"
 _MAX_LOG_BYTES = 5 * 1024 * 1024
 
@@ -24,7 +25,7 @@ class DestinationCheck:
 
 
 def ensure_lumina_log(log_dir: str | Path | None = None) -> Path:
-    target_dir = Path(log_dir) if log_dir is not None else _DEFAULT_LOG_DIR
+    target_dir = Path(log_dir) if log_dir is not None else Path(default_log_dir())
     log_path = target_dir / "lumina.log"
     logger = logging.getLogger("lumina")
     logger.setLevel(logging.INFO)
@@ -77,7 +78,7 @@ def validate_recovery_destination(
             message="La destination de récupération doit être un dossier.",
         )
     if create:
-        dest.mkdir(parents=True, exist_ok=True)
+        make_dirs(dest)
 
     dest_resolved = _resolve(dest)
     dest_drive = _drive_key(dest_resolved)
@@ -121,6 +122,10 @@ def _check_source_against_destination(
             "Lumina ne peut pas confirmer que la destination est sur un autre disque "
             "physique. Continuer peut écraser des données récupérables."
         )
+
+    if PLATFORM != "win32":
+        # One tree for every disk: only the device under the folder tells.
+        return writes_on_source(device, dest, PLATFORM), ""
 
     source_path = Path(device).expanduser()
     if source_path.exists():

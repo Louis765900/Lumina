@@ -3,7 +3,7 @@ Lumina - Disk Detector
 
 * ``list_disks()``          — logical volumes (drive letters / mount points) via psutil.
 * ``list_physical_disks()`` — whole physical disks (``\\\\.\\PhysicalDriveN`` on
-  Windows, ``/dev/sdX`` on Linux). These are needed when a damaged or very old
+  Windows, ``/dev/sdX`` on Linux, ``/dev/diskN`` on macOS). These are needed when a damaged or very old
   disk gets no drive letter, and as the source of a full disk image.
 
 Both return an empty list when nothing is accessible (e.g. CI environments).
@@ -24,6 +24,8 @@ try:
     import psutil
 except ImportError:  # pragma: no cover - psutil is a runtime dependency
     psutil = None  # type: ignore[assignment]
+
+from app.core import posix_disks
 
 _log = logging.getLogger("lumina.disks")
 
@@ -433,6 +435,18 @@ class DiskDetector:
                 _log.warning("Volume listing failed: %s", exc)
                 return []
 
+        try:
+            if sys.platform == "darwin":
+                volumes = posix_disks.list_macos_volumes(
+                    posix_disks.diskutil("list"), posix_disks.macos_info_cache()
+                )
+            else:
+                volumes = posix_disks.list_linux_volumes(posix_disks.linux_mounts())
+            if volumes:
+                return volumes
+        except Exception as exc:
+            _log.warning("Volume listing failed: %s", exc)
+
         if psutil is None:
             return []
 
@@ -494,5 +508,13 @@ class DiskDetector:
                 _log.warning("Physical disk listing failed: %s", exc)
                 return []
         if sys.platform.startswith("linux"):
-            return list_linux_block_devices()
+            disks = list_linux_block_devices()
+            system = posix_disks.backing_devices("/", sys.platform)
+            for disk in disks:
+                disk["is_system"] = posix_disks.device_name(disk["device"]) in system
+            return disks
+        if sys.platform == "darwin":
+            return posix_disks.list_macos_disks(
+                posix_disks.diskutil("list"), posix_disks.macos_info_cache()
+            )
         return []

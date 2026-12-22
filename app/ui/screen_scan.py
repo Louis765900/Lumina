@@ -26,6 +26,7 @@ from PyQt6.QtWidgets import (
 )
 
 from app.core.i18n import t
+from app.core.platform import log_dir
 from app.core.recovery import ensure_lumina_log
 from app.core.settings import is_demo_enabled
 from app.ui.glyphs import glyph
@@ -420,7 +421,7 @@ class ScanScreen(QWidget):
     # ── Checkpoint resume ─────────────────────────────────────────────────────
 
     def _maybe_resume_checkpoint(self, disk: dict) -> list[dict]:
-        checkpoint_path = Path("logs") / "scan_checkpoint.json"
+        checkpoint_path = Path(log_dir()) / "scan_checkpoint.json"
         if not checkpoint_path.exists():
             return []
         try:

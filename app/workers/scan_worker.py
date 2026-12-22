@@ -17,6 +17,7 @@ from PyQt6.QtCore import QThread, pyqtSignal
 from app.core.dedup import _DedupIndex, claimed_runs
 from app.core.file_carver import ClaimSet
 from app.core.i18n import t
+from app.core.platform import log_dir
 from app.core.platform import to_raw_device as _to_raw_device
 from app.core.recovery import ensure_lumina_log
 from app.core.settings import is_demo_enabled
@@ -305,9 +306,9 @@ class ScanWorker(QThread):
         import json as _json
 
         try:
-            log_dir = Path("logs")
-            log_dir.mkdir(exist_ok=True)
-            checkpoint = log_dir / "scan_checkpoint.json"
+            folder = Path(log_dir())
+            folder.mkdir(parents=True, exist_ok=True)
+            checkpoint = folder / "scan_checkpoint.json"
             with self._lock:
                 snapshot = list(self._found_files)
             checkpoint.write_text(
@@ -320,7 +321,7 @@ class ScanWorker(QThread):
 
     def _clear_checkpoint(self) -> None:
         try:
-            checkpoint = Path("logs") / "scan_checkpoint.json"
+            checkpoint = Path(log_dir()) / "scan_checkpoint.json"
             if checkpoint.exists():
                 checkpoint.unlink()
         except Exception:

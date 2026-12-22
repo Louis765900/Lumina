@@ -12,9 +12,16 @@ Supported platforms: win32, darwin, linux
 """
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
+import shlex
 import sys
+import time
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import subprocess
 
 _log = logging.getLogger("lumina.recovery")
 
@@ -33,30 +40,156 @@ def is_admin() -> bool:
     return os.geteuid() == 0
 
 
-def request_elevation(script_path: str) -> None:
+def request_elevation(argv: list[str] | None = None) -> bool:
     """
-    Re-launch the current process with elevated privileges.
-    On Windows: ShellExecuteW runas.
-    On macOS: osascript with administrator privileges dialog.
-    On Linux: advise the user to run with sudo/pkexec (no auto-relaunch).
+    Start Lumina again with administrator rights; True when it was started.
+
+    Windows shows its UAC prompt, macOS its password dialog, Linux the one of
+    polkit (``pkexec``). On the last two the new process belongs to root and
+    starts with an almost empty environment: what it needs to open its window
+    and to find the user's folders is passed after ``--elevated``.
     """
+    import subprocess
+
+    argv = list(sys.argv if argv is None else argv)
     if PLATFORM == "win32":
         import ctypes
-        ctypes.windll.shell32.ShellExecuteW(
-            None, "runas", sys.executable, script_path, None, 1
-        )
-    elif PLATFORM == "darwin":
-        import subprocess
-        apple_script = (
-            f'do shell script "python3 {script_path}" with administrator privileges'
-        )
-        subprocess.Popen(["osascript", "-e", apple_script])
-    else:
-        # Linux — cannot auto-elevate GUI apps; log a message
-        _log.warning(
-            "[platform] Root required. Re-run with: sudo %s %s",
-            sys.executable, script_path,
-        )
+
+        params = " ".join(f'"{a}"' for a in argv)
+        shell = ctypes.windll.shell32  # type: ignore[attr-defined]
+        return int(shell.ShellExecuteW(None, "runas", sys.executable, params, None, 1)) > 32
+
+    command = [*_own_command(argv), "--elevated", *_user_context()]
+    try:
+        if PLATFORM == "darwin":
+            line = shlex.join(command) + " >/dev/null 2>&1 &"
+            quoted = line.replace("\\", "\\\\").replace('"', '\\"')
+            script = (
+                f'do shell script "{quoted}" with prompt '
+                '"Lumina a besoin de votre mot de passe pour lire les disques." '
+                "with administrator privileges"
+            )
+            return subprocess.run(["/usr/bin/osascript", "-e", script], check=False).returncode == 0
+        return _started_by_pkexec(subprocess.Popen(["pkexec", *command]))
+    except OSError as exc:
+        _log.warning("[platform] cannot ask for administrator rights: %s", exc)
+        return False
+
+
+def _own_command(argv: list[str]) -> list[str]:
+    if appimage := os.environ.get("APPIMAGE"):
+        return [appimage, *argv[1:]]  # root cannot read the user's AppImage mount
+    if getattr(sys, "frozen", False):
+        return [sys.executable, *argv[1:]]
+    return [sys.executable, os.path.abspath(argv[0]), *argv[1:]]
+
+
+# What the elevated process may take over from the user's session.
+_SESSION_VARS = (
+    "DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY", "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP",
+    "XDG_CONFIG_HOME", "XDG_DATA_HOME", "LANG", "QT_QPA_PLATFORM", "QT_SCALE_FACTOR",
+)  # fmt: skip
+
+
+def _user_context() -> list[str]:
+    context = {k: v for k in _SESSION_VARS if (v := os.environ.get(k))}
+    if "DISPLAY" in context and "XAUTHORITY" not in context:
+        default = os.path.expanduser("~/.Xauthority")
+        if os.path.exists(default):
+            context["XAUTHORITY"] = default
+    wayland = context.get("WAYLAND_DISPLAY")
+    if wayland and not wayland.startswith("/"):
+        # An absolute path: root has another runtime folder.
+        context["WAYLAND_DISPLAY"] = os.path.join(os.environ.get("XDG_RUNTIME_DIR", ""), wayland)
+    context["LUMINA_UID"] = str(os.getuid())
+    return [f"{k}={v}" for k, v in context.items()]
+
+
+def _started_by_pkexec(proc: subprocess.Popen) -> bool:
+    """
+    Wait for the answer to the password dialog. pkexec turns into Lumina once
+    allowed (same process id), and ends when the user refuses.
+    """
+    while proc.poll() is None:
+        try:
+            with open(f"/proc/{proc.pid}/cmdline", "rb") as f:
+                words = f.read().split(b"\0")[:2]
+        except OSError:
+            words = []
+        if any(words) and b"pkexec" not in map(os.path.basename, words):
+            return True
+        time.sleep(0.1)
+    return proc.returncode == 0
+
+
+def adopt_user_session(argv: list[str]) -> list[str]:
+    """
+    Called first at start-up: apply what ``--elevated`` carries, and use the
+    home folder of the person who started Lumina rather than root's. Returns
+    *argv* without those arguments.
+    """
+    if "--elevated" in argv:
+        at = argv.index("--elevated")
+        for item in argv[at + 1 :]:
+            name, _, value = item.partition("=")
+            if name in _SESSION_VARS or (name == "LUMINA_UID" and value.isdigit()):
+                os.environ[name] = value
+        argv = argv[:at]
+    if PLATFORM != "win32":
+        if getattr(sys, "frozen", False):
+            # PyInstaller points this to its own libraries: the system tools
+            # Lumina starts (fsck, smartctl, xdg-open) must not load them.
+            original = os.environ.pop("LD_LIBRARY_PATH_ORIG", None)
+            os.environ.pop("LD_LIBRARY_PATH", None)
+            if original:
+                os.environ["LD_LIBRARY_PATH"] = original
+        if user := _real_user():
+            os.environ["HOME"] = user[2]
+    return argv
+
+
+def _real_user() -> tuple[int, int, str] | None:
+    """``(uid, gid, home)`` of who asked root to run Lumina."""
+    if PLATFORM == "win32" or os.geteuid() != 0:
+        return None
+    import pwd
+
+    for name in ("LUMINA_UID", "PKEXEC_UID", "SUDO_UID"):
+        value = os.environ.get(name, "")
+        if value.isdigit() and int(value) != 0:
+            try:
+                entry = pwd.getpwuid(int(value))
+            except KeyError:
+                continue
+            return entry.pw_uid, entry.pw_gid, entry.pw_dir
+    return None
+
+
+def give_to_user(path: str | os.PathLike[str]) -> None:
+    """Files written by the elevated process belong to the user, not to root."""
+    if user := _real_user():
+        with contextlib.suppress(OSError):  # FAT and exFAT have no owners
+            os.lchown(path, user[0], user[1])
+
+
+def give_folder_to_user(folder: str | os.PathLike[str]) -> None:
+    if _real_user():
+        give_to_user(folder)
+        for root, folders, files in os.walk(folder):
+            for name in (*folders, *files):
+                give_to_user(os.path.join(root, name))
+
+
+def make_dirs(folder: str | os.PathLike[str]) -> None:
+    """``os.makedirs`` whose new folders belong to the user."""
+    missing = []
+    path = os.path.abspath(folder)
+    while path and not os.path.exists(path):
+        missing.append(path)
+        path = os.path.dirname(path)
+    os.makedirs(folder, exist_ok=True)
+    for path in missing:
+        give_to_user(path)
 
 
 def to_raw_device(device: str) -> str:
@@ -190,6 +323,10 @@ def device_size(path: str) -> int:
         size = _win_ioctl_length(path)
         if size > 0:
             return size
+    if PLATFORM == "darwin":
+        size = _mac_ioctl_length(path)
+        if size > 0:
+            return size
 
     try:
         fd = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0))
@@ -198,6 +335,30 @@ def device_size(path: str) -> int:
         return 0
     try:
         return max(0, os.lseek(fd, 0, os.SEEK_END))
+    except OSError:
+        return 0
+    finally:
+        os.close(fd)
+
+
+_DKIOCGETBLOCKSIZE = 0x40046418
+_DKIOCGETBLOCKCOUNT = 0x40086419
+
+
+def _mac_ioctl_length(path: str) -> int:
+    """``lseek`` gives 0 for a disk on macOS too."""
+    import fcntl
+    import struct
+
+    try:
+        fd = os.open(path, os.O_RDONLY)
+    except OSError as exc:
+        _log.warning("[platform] cannot open %s to measure it: %s", path, exc)
+        return 0
+    try:
+        size = struct.unpack("=I", fcntl.ioctl(fd, _DKIOCGETBLOCKSIZE, bytes(4)))[0]
+        count = struct.unpack("=Q", fcntl.ioctl(fd, _DKIOCGETBLOCKCOUNT, bytes(8)))[0]
+        return int(size * count)
     except OSError:
         return 0
     finally:

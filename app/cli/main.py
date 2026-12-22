@@ -27,6 +27,7 @@ import sys
 import threading
 from typing import Any
 
+from app.core.platform import give_to_user, make_dirs
 from app.core.version import VERSION
 
 _VERSION = VERSION
@@ -419,8 +420,12 @@ def _recover_files(
     """Extract files to output_dir. Returns list of successfully recovered file_infos."""
     from app.core.extraction import iter_recovered, plan_reads, recovery_relpath, unique_path
     from app.core.platform import PLATFORM, to_raw_device
+    from app.core.recovery import validate_recovery_destination
 
-    os.makedirs(output_dir, exist_ok=True)
+    check = validate_recovery_destination([{"device": source}], output_dir)
+    if check.blocked:
+        print(f"Error: {check.message}", file=sys.stderr)
+        return []
     raw = to_raw_device(source) if PLATFORM == "win32" else source
     recovered = []
 
@@ -442,10 +447,11 @@ def _recover_files(
                 continue
             dest = unique_path(os.path.join(output_dir, recovery_relpath(fi)))
             try:
-                os.makedirs(os.path.dirname(dest) or output_dir, exist_ok=True)
+                make_dirs(os.path.dirname(dest) or output_dir)
                 sha = hashlib.sha256()
                 written = 0
                 with open(dest, "wb") as out:
+                    give_to_user(dest)
                     for chunk in iter_recovered(fd, fi):
                         out.write(chunk)
                         sha.update(chunk)

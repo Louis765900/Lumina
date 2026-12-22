@@ -548,7 +548,7 @@ class ImagingDialog(QDialog):
             info = ("Volume seul : seule cette partition sera copiée. Préférez le disque "
                     "physique entier si la partition est abîmée.")
         if d.get("is_system"):
-            info = "⚠ Ce disque contient Windows. " + info
+            info = "⚠ Ce disque contient le système de cet ordinateur. " + info
         self._src_info.setText(info)
         if not self._dst_edit.text().strip():
             self._dst_edit.setText(str(self._suggest_path(d)))
@@ -574,8 +574,6 @@ class ImagingDialog(QDialog):
 
     def _source_path(self, d: dict) -> str:
         device = str(d.get("device", ""))
-        if d.get("kind") == "physical":
-            return device
         try:
             return to_raw_device(device)
         except ValueError:
@@ -604,7 +602,7 @@ class ImagingDialog(QDialog):
         if d.get("is_system"):
             ans = QMessageBox.question(
                 self, "Disque système",
-                "Ce disque contient Windows. Copier le disque système est possible mais "
+                "Ce disque contient le système de cet ordinateur. Copier le disque système est possible mais "
                 "rarement utile pour récupérer un vieux disque.\n\nContinuer quand même ?",
             )
             if ans != QMessageBox.StandardButton.Yes:

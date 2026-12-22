@@ -19,7 +19,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from app.core.platform import app_dir
+from app.core.platform import log_dir
 from app.ui.disk_refresh import DiskListWorker
 from app.ui.glyphs import glyph
 from app.ui.palette import ACCENT, ERR, LINE, MUTED, SUB, SURFACE, TEXT, WARN
@@ -34,7 +34,7 @@ from app.ui.widgets import (
     section_title,
 )
 
-_HISTORY_PATH = os.path.join(app_dir(), "logs", "history.json")
+_HISTORY_PATH = os.path.join(log_dir(), "history.json")
 
 # Icones par type de disque
 _DTYPE_ICONS = {

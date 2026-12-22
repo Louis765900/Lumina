@@ -12,6 +12,7 @@ import hashlib
 import json
 import logging
 import os
+import platform
 import threading
 import unicodedata
 import xml.etree.ElementTree as ET
@@ -50,7 +51,7 @@ from PyQt6.QtWidgets import (
 )
 
 from app.core.extraction import iter_recovered, plan_reads, recovery_relpath, unique_path
-from app.core.platform import app_dir
+from app.core.platform import give_to_user, log_dir, make_dirs
 from app.core.recovery import (
     default_recovery_dir,
     ensure_lumina_log,
@@ -77,7 +78,7 @@ from app.ui.palette import (
 )
 from app.ui.widgets import PAGE_MARGIN, PageHeader, badge, section_title
 
-_HISTORY_PATH = os.path.join(app_dir(), "logs", "history.json")
+_HISTORY_PATH = os.path.join(log_dir(), "history.json")
 
 # ── Logger ───────────────────────────────────────────────────────────────────
 _log = logging.getLogger("lumina.recovery")
@@ -456,7 +457,7 @@ class _ExtractionWorker(QThread):
     def _extract(self, info: dict, progress_cb=None):
         rel_path = recovery_relpath(info)
         dest_path = unique_path(os.path.join(self._dest, rel_path))
-        os.makedirs(os.path.dirname(dest_path) or self._dest, exist_ok=True)
+        make_dirs(os.path.dirname(dest_path) or self._dest)
 
         # Fichier simulé : pas de vraies données brutes disponibles
         if info.get("simulated"):
@@ -495,6 +496,7 @@ class _ExtractionWorker(QThread):
         try:
             try:
                 with open(dest_path, "wb") as out:
+                    give_to_user(dest_path)
                     for chunk in iter_recovered(fd, info, self._CHUNK):
                         if self._stop.is_set():
                             cancelled = True
@@ -1353,6 +1355,7 @@ class ResultsScreen(QWidget):
 
             html = build_html_report(self._all_files)
             with open(path, "w", encoding="utf-8") as fh:
+                give_to_user(path)
                 fh.write(html)
 
             msg = QMessageBox(self)
@@ -1454,6 +1457,7 @@ class ResultsScreen(QWidget):
 </html>"""
 
         with open(path, "w", encoding="utf-8") as fh:
+            give_to_user(path)
             fh.write(html)
 
         msg = QMessageBox(self)
@@ -1537,7 +1541,7 @@ class ResultsScreen(QWidget):
         ET.SubElement(creator, dfxml("program")).text = "Lumina"
         ET.SubElement(creator, dfxml("version")).text = VERSION
         execenv = ET.SubElement(creator, dfxml("execution_environment"))
-        ET.SubElement(execenv, dfxml("os_sysname")).text = "Windows"
+        ET.SubElement(execenv, dfxml("os_sysname")).text = platform.system()
         ET.SubElement(execenv, dfxml("start_time")).text = now_iso
 
         # ── Source device metadata (from first file — all share the device) ─

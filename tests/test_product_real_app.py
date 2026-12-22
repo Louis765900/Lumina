@@ -365,7 +365,8 @@ def test_recovery_blocks_same_logical_source_drive(tmp_path):
     assert check.message == "Vous ne pouvez pas récupérer sur le disque source"
 
 
-def test_recovery_warns_for_image_on_same_drive(tmp_path):
+def test_recovery_warns_for_image_on_same_drive(tmp_path, monkeypatch):
+    monkeypatch.setattr("app.core.recovery.PLATFORM", "win32")
     image = tmp_path / "source.img"
     image.write_bytes(b"image")
     dest = tmp_path / "recovered"

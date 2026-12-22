@@ -20,6 +20,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from app.core.platform import PLATFORM, fsck_command
 from app.ui.disk_refresh import DiskListWorker
 from app.ui.palette import ERR, LINE, OK, SUB, SURFACE2, TEXT, WARN
 from app.ui.widgets import PAGE_MARGIN, Card, PageHeader, icon_tile, muted, section_title
@@ -43,7 +44,7 @@ class _CmdWorker(QThread):
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
-                encoding="cp850",
+                encoding="cp850" if PLATFORM == "win32" else "utf-8",
                 errors="replace",
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
@@ -115,7 +116,9 @@ class RepairScreen(QWidget):
 
         root.addWidget(PageHeader(
             "Diagnostic",
-            "Vérifiez l'état d'un volume et lancez les outils de réparation de Windows.",
+            "Vérifiez l'état d'un volume et lancez les outils de réparation de Windows."
+            if PLATFORM == "win32"
+            else "Vérifiez l'état d'un volume avec l'outil de votre système.",
         ))
 
         scroll = QScrollArea()
@@ -156,9 +159,13 @@ class RepairScreen(QWidget):
 
         # ── Outils de reparation ─────────────────────────────────────────────
         lay.addSpacing(6)
-        lay.addWidget(section_title("Outils de réparation de Windows"))
+        lay.addWidget(section_title(
+            "Outils de réparation de Windows" if PLATFORM == "win32" else "Vérification du volume"
+        ))
 
-        self._chkdsk_btn = QPushButton("Lancer CHKDSK")
+        self._chkdsk_btn = QPushButton(
+            "Lancer CHKDSK" if PLATFORM == "win32" else "Vérifier ce volume"
+        )
         self._chkdsk_btn.clicked.connect(self._run_chkdsk)
 
         self._sfc_btn = QPushButton("Lancer SFC")
@@ -184,20 +191,23 @@ class RepairScreen(QWidget):
         tools = QGridLayout()
         tools.setSpacing(12)
         tools.addWidget(_ToolBox(
-            "search", "CHKDSK",
-            "Vérifie le système de fichiers du volume choisi, sans rien modifier (/scan).",
+            "search",
+            "CHKDSK" if PLATFORM == "win32" else "Système de fichiers",
+            "Vérifie le système de fichiers du volume choisi, sans rien modifier"
+            + (" (/scan)." if PLATFORM == "win32" else "."),
             None, self._chkdsk_btn,
         ), 0, 0)
-        tools.addWidget(_ToolBox(
-            "shield", "SFC",
-            "Contrôle les fichiers système de Windows et remplace ceux qui sont abîmés.",
-            self._sfc_combo, self._sfc_btn,
-        ), 0, 1)
-        tools.addWidget(_ToolBox(
-            "tools", "DISM",
-            "Vérifie ou répare l'image de Windows dont SFC se sert.",
-            self._dism_combo, self._dism_btn,
-        ), 0, 2)
+        if PLATFORM == "win32":
+            tools.addWidget(_ToolBox(
+                "shield", "SFC",
+                "Contrôle les fichiers système de Windows et remplace ceux qui sont abîmés.",
+                self._sfc_combo, self._sfc_btn,
+            ), 0, 1)
+            tools.addWidget(_ToolBox(
+                "tools", "DISM",
+                "Vérifie ou répare l'image de Windows dont SFC se sert.",
+                self._dism_combo, self._dism_btn,
+            ), 0, 2)
         for c in range(3):
             tools.setColumnStretch(c, 1)
         lay.addLayout(tools)
@@ -308,6 +318,9 @@ class RepairScreen(QWidget):
         disk = self._current_disk()
         if not disk:
             return
+        if PLATFORM != "win32":
+            self._run_cmd(fsck_command(str(disk.get("device", ""))))
+            return
         drive = disk.get("device", "C:").strip().rstrip("\\")
         if not drive.endswith(":"):
             drive = "C:"
@@ -348,6 +361,13 @@ class RepairScreen(QWidget):
         msg = f"\n{'-'*60}\nTermine (code {code})"
         if code == 0:
             msg += " — Aucune erreur detectee."
+        elif PLATFORM != "win32":
+            # fsck -n: 4 means problems left as they are.
+            msg += (
+                " — Des problèmes ont été trouvés. Rien n'a été modifié."
+                if code in (1, 4)
+                else " — La vérification n'a pas pu se faire."
+            )
         elif code == 1:
             msg += " — Erreurs corrigees."
         elif code == 2:

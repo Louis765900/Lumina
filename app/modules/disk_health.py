@@ -39,9 +39,11 @@ def _run_json(cmd: list[str], timeout: int = 20) -> Any:
         timeout=timeout,
         check=False,
     )
-    if completed.returncode not in {0, 2}:
-        raise RuntimeError((completed.stderr or completed.stdout or "command failed").strip())
     payload = (completed.stdout or "").strip()
+    # smartctl also exits with an error code to say that the disk is failing:
+    # its report is then complete, and precisely the one to show.
+    if completed.returncode not in {0, 2} and not payload.startswith("{"):
+        raise RuntimeError((completed.stderr or completed.stdout or "command failed").strip())
     return json.loads(payload) if payload else {}
 
 

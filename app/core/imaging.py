@@ -48,7 +48,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol, cast
 
-from app.core.platform import device_size
+from app.core.platform import PLATFORM, device_size, give_to_user
+from app.core.posix_disks import writes_on_source
 
 _log = logging.getLogger("lumina.imaging")
 
@@ -656,6 +657,10 @@ def check_destination(
     parent = dest_resolved.parent
     if not parent.exists():
         raise ImagingError(f"Le dossier de destination n'existe pas : {parent}")
+    if writes_on_source(src, parent, PLATFORM):
+        raise ImagingError(
+            "Ce dossier se trouve sur le disque source. Choisissez un dossier d'un autre disque."
+        )
     already = dest_resolved.stat().st_size if (resume and dest_resolved.exists()) else 0
     free = shutil.disk_usage(parent).free
     needed = max(0, source_size - already)
@@ -1152,6 +1157,7 @@ class DiskImager:
         flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0)
         fd = os.open(str(self.image_path), flags, 0o644)
         try:
+            give_to_user(self.image_path)
             if fresh:
                 # Never keep bytes from an older image: unreadable sectors must be zeros.
                 os.ftruncate(fd, 0)
@@ -1209,6 +1215,7 @@ class DiskImager:
         tmp = self.map_path.with_name(self.map_path.name + ".tmp")
         try:
             tmp.write_text(json.dumps(payload), encoding="utf-8")
+            give_to_user(tmp)
             os.replace(tmp, self.map_path)
         except OSError as exc:
             _log.error("Cannot save imaging map %s: %s", self.map_path, exc)

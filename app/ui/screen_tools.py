@@ -5,6 +5,8 @@ Image disque, rapport S.M.A.R.T., réparation de fichiers, nettoyage des journau
 
 import logging
 import pathlib
+import shutil
+import sys
 
 from PyQt6.QtCore import Qt, QThread, pyqtSignal
 from PyQt6.QtWidgets import (
@@ -21,7 +23,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from app.core.platform import app_dir
+from app.core.platform import log_dir
 from app.core.recovery import ensure_lumina_log
 from app.modules import is_module_enabled
 from app.ui.palette import ERR, LINE, MUTED, OK, SUB, SURFACE2, TEXT, WARN
@@ -400,7 +402,7 @@ class _ToolCard(QFrame):
 
 ensure_lumina_log()
 _log = logging.getLogger("lumina.recovery")
-_LOGS_DIR = pathlib.Path(app_dir()) / "logs"
+_LOGS_DIR = pathlib.Path(log_dir())
 
 
 class ToolsScreen(QWidget):
@@ -466,8 +468,13 @@ class ToolsScreen(QWidget):
             QMessageBox.warning(
                 self,
                 "S.M.A.R.T.",
-                "Aucun disque détecté via le module disk-health.\n"
-                "Assurez-vous de lancer Lumina en tant qu'administrateur.",
+                "Aucun disque n'a répondu.\n"
+                + (
+                    "Assurez-vous de lancer Lumina en tant qu'administrateur."
+                    if sys.platform == "win32" or shutil.which("smartctl")
+                    else "Ce rapport a besoin du programme « smartmontools », à installer sur "
+                    "votre ordinateur."
+                ),
             )
             return
         dlg = _SmartDialog(disks, self)
