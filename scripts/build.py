@@ -220,10 +220,10 @@ def main() -> int:
         print(f"[done] dist/Lumina.exe ({artifact.stat().st_size} bytes)")
     elif os_name == "Darwin":
         print("[done] dist/Lumina.app")
-        print("[hint] Optional ad-hoc codesign: codesign --deep -s - dist/Lumina.app")
+        print("[hint] Make the .dmg: python scripts/package.py dmg")
     elif os_name == "Linux":
         print("[done] dist/lumina/")
-        print("[hint] Install system-wide: sudo bash scripts/install_linux.sh")
+        print("[hint] Make the packages: python scripts/package.py deb appimage")
     return 0
 
 

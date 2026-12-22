@@ -61,7 +61,7 @@ def _disk_type(disk: dict) -> str:
         return "usb"
     if "nvme" in iface or "nvme" in model:
         return "nvme"
-    if "ssd" in model:
+    if "ssd" in model or "ssd" in iface:
         return "ssd"
     if any(x in iface or x in model for x in ("sata", "hdd", "ide")):
         return "hdd"
@@ -92,7 +92,7 @@ def _has_external_marker(*parts: str) -> bool:
 class DiskCard(QFrame):
     clicked = pyqtSignal(dict)
 
-    W, H = 300, 128
+    W, H = 290, 128  # three side by side in the default window
 
     def __init__(self, disk: dict, parent=None):
         super().__init__(parent)
@@ -122,10 +122,16 @@ class DiskCard(QFrame):
         info = QVBoxLayout()
         info.setSpacing(2)
         full_name = disk.get("name", "Disque")
-        name = full_name if len(full_name) <= 30 else full_name[:28] + "…"
-        n_lbl = QLabel(name)
+        kind = badge(_DTYPE_ICONS.get(dtype, "Disque"), "neutral")
+        n_lbl = QLabel()
         n_lbl.setToolTip(full_name)
         n_lbl.setStyleSheet(f"color: {TEXT}; font-size: 14px; font-weight: 600;")
+        n_lbl.ensurePolished()
+        kind.ensurePolished()
+        room = self.W - 2 * 16 - 40 - 2 * 12 - kind.sizeHint().width() - 2
+        n_lbl.setText(
+            n_lbl.fontMetrics().elidedText(full_name, Qt.TextElideMode.ElideRight, room)
+        )
         detail = disk.get("device", "")
         fs = disk.get("model", "")
         if fs and len(fs) < 24:
@@ -135,10 +141,7 @@ class DiskCard(QFrame):
         info.addWidget(n_lbl)
         info.addWidget(d_lbl)
         top.addLayout(info, stretch=1)
-        top.addWidget(
-            badge(_DTYPE_ICONS.get(dtype, "Disque"), "neutral"),
-            alignment=Qt.AlignmentFlag.AlignTop,
-        )
+        top.addWidget(kind, alignment=Qt.AlignmentFlag.AlignTop)
         lay.addLayout(top)
         lay.addStretch()
 
@@ -352,7 +355,7 @@ class HomeScreen(QWidget):
             delay += len(external)
 
         self._add_history()
-        self._layout.addStretch()
+        self._layout.addStretch(1)
 
     # ── Sections ──────────────────────────────────────────────────────────────
 

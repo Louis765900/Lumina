@@ -59,7 +59,14 @@ def unwrap(markdown: str) -> str:
     return "\n".join(out)
 
 
-def build_notes(version: str, changelog: str, sha256: str | None = None) -> str:
+def build_notes(
+    version: str,
+    changelog: str,
+    sha256: str | None = None,
+    *,
+    windows_signed: bool = False,
+    macos_signed: bool = False,
+) -> str:
     lines = []
     if "-" in version:
         lines += [
@@ -71,17 +78,35 @@ def build_notes(version: str, changelog: str, sha256: str | None = None) -> str:
     lines += [
         "## Télécharger",
         "",
-        "1. Téléchargez **`Lumina.exe`** ci-dessous (Windows 10 et 11, 64 bits).",
-        "2. Lancez-le et acceptez la demande administrateur : elle sert à lire les disques.",
-        "3. L'exécutable n'est pas encore signé. Si SmartScreen l'arrête : "
-        "*Informations complémentaires* → *Exécuter quand même*.",
+        "- **Windows 10 et 11** : `Lumina.exe`."
+        + (
+            ""
+            if windows_signed
+            else " Il n'est pas encore signé. Si SmartScreen l'arrête : "
+            "*Informations complémentaires* → *Exécuter quand même*."
+        ),
+        "- **Mac** : le fichier `.dmg`, `arm64` pour les puces Apple (M1 et suivantes), `x86_64` "
+        "pour les Mac Intel. Ouvrez-le, puis glissez Lumina dans Applications."
+        + (
+            ""
+            if macos_signed
+            else " Il n'est pas encore validé par Apple : au premier lancement, macOS le bloque. "
+            "Allez alors dans *Réglages Système* → *Confidentialité et sécurité* → "
+            "*Ouvrir quand même*."
+        ),
+        "- **Ubuntu 22.04, Debian 12, Mint 21 et plus récents** : le fichier `.deb`, "
+        "à ouvrir d'un double-clic.",
+        "- **Autres Linux** : le fichier `.AppImage`. Clic droit → *Propriétés* → autorisez "
+        "l'exécution, puis double-clic.",
+        "",
+        "Lumina demande ensuite les droits d'administrateur : ils servent à lire les disques.",
         "",
         f"Guide complet : [README]({REPO}#readme).",
     ]
     if sha256:
         lines += [
             "",
-            "Empreinte SHA-256 (à comparer avec `Get-FileHash Lumina.exe` dans PowerShell) :",
+            "Empreintes SHA-256, pour vérifier un fichier téléchargé :",
             "",
             "```",
             sha256.strip(),
@@ -96,11 +121,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("version", help="e.g. 2.0.0 (a leading v is ignored)")
     parser.add_argument("--sha256", type=Path, help="SHA256SUMS file to quote")
     parser.add_argument("--output", "-o", type=Path, help="Write here (UTF-8) instead of stdout")
+    parser.add_argument("--windows-signed", action="store_true")
+    parser.add_argument("--macos-signed", action="store_true")
     args = parser.parse_args(argv)
     version = args.version.removeprefix("v")
     changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
     sha = args.sha256.read_text(encoding="utf-8") if args.sha256 else None
-    notes = build_notes(version, changelog, sha)
+    notes = build_notes(
+        version,
+        changelog,
+        sha,
+        windows_signed=args.windows_signed,
+        macos_signed=args.macos_signed,
+    )
     if args.output:
         args.output.write_text(notes, encoding="utf-8")
     else:

@@ -49,12 +49,42 @@ a = Analysis(
     cipher=block_cipher,
     noarchive=False,
 )
+
+
+def _needed(binaries):
+    """
+    Drop Qt's GTK theme and the kiosk display plugins, then every library that
+    only they used: Lumina draws its own widgets, and a second GTK inside the
+    program clashes with the one of the system.
+    """
+    from PyInstaller.depend.bindepend import get_imports
+
+    unwanted = ("libqgtk3", "libqeglfs", "libqlinuxfb", "libqvnc", "egldeviceintegrations")
+    # Left to the system, as every AppImage does: its graphics drivers and its
+    # font settings need its own version of these.
+    system = {"libstdc++.so.6", "libgcc_s.so.1", "libfontconfig.so.1", "libfreetype.so.6"}
+    binaries = [
+        b for b in binaries if b[0] not in system and not any(word in b[0] for word in unwanted)
+    ]
+    libraries = {b[0]: b for b in binaries if "/" not in b[0] and b[0].startswith("lib")
+                 and not b[0].startswith("libpython")}
+    keep, todo = [], [b for b in binaries if b[0] not in libraries]
+    while todo:
+        entry = todo.pop()
+        keep.append(entry)
+        if os.path.isfile(entry[1]):
+            for name, _path in get_imports(entry[1]):
+                if found := libraries.pop(os.path.basename(name), None):
+                    todo.append(found)
+    return sorted(keep)
+
+
+a.binaries = _needed(a.binaries)
 pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
 
 # One-folder bundle: faster startup than --onefile, simpler to package as
-# tarball or AppImage downstream. Console=False keeps the GUI launchable
-# from a desktop entry without a stray terminal window; the CLI is shipped
-# separately via the `lumina` console script entry point.
+# .deb or AppImage (scripts/package.py). The same program is the command line
+# tool: `lumina scan …` (see main.py).
 exe = EXE(
     pyz,
     a.scripts,
@@ -64,7 +94,7 @@ exe = EXE(
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=True,
+    upx=False,
     upx_exclude=[],
     runtime_tmpdir=None,
     console=False,
@@ -81,7 +111,7 @@ coll = COLLECT(
     a.zipfiles,
     a.datas,
     strip=False,
-    upx=True,
+    upx=False,
     upx_exclude=[],
     name=APP_NAME,
 )

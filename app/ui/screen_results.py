@@ -1001,7 +1001,7 @@ class ResultsScreen(QWidget):
             "scan_file":  scan_path,
         }
         try:
-            os.makedirs(os.path.dirname(_HISTORY_PATH), exist_ok=True)
+            make_dirs(os.path.dirname(_HISTORY_PATH))
             with open(scan_path, "w", encoding="utf-8") as fh:
                 json.dump(files, fh, ensure_ascii=False)
             try:
@@ -1013,6 +1013,8 @@ class ResultsScreen(QWidget):
             history = history[:20]
             with open(_HISTORY_PATH, "w", encoding="utf-8") as fh:
                 json.dump(history, fh, ensure_ascii=False, indent=2)
+            give_to_user(scan_path)
+            give_to_user(_HISTORY_PATH)
             # Purge orphan scan_*.json not referenced by any history entry
             referenced = {e.get("scan_file") for e in history}
             logs_dir = os.path.dirname(_HISTORY_PATH)
@@ -1660,11 +1662,10 @@ class ResultsScreen(QWidget):
 
     @staticmethod
     def _suggested_recovery_dir() -> str:
+        # Not created here: it may be on the very disk to recover.
         path = default_recovery_dir()
-        try:
-            os.makedirs(path, exist_ok=True)
-        except OSError as exc:
-            _log.warning("Cannot create default recovery directory %s: %s", path, exc)
+        while path and not os.path.isdir(path) and os.path.dirname(path) != path:
+            path = os.path.dirname(path)
         return path
 
     def _start_extraction(self, selected: list[dict], dest: str):

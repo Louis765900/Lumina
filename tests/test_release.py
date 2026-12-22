@@ -71,3 +71,36 @@ def test_prerelease_notes_say_so():
 def test_license_file_is_the_gpl_v3():
     head = (ROOT / "LICENSE").read_text(encoding="utf-8")[:200]
     assert "GNU GENERAL PUBLIC LICENSE" in head and "Version 3" in head
+
+
+def test_notes_say_whether_the_files_are_signed():
+    text = "## [2.0.0]\n\n- A\n"
+    plain = build_notes("2.0.0", text)
+    assert "pas encore signé" in plain
+    assert "Ouvrir quand même" in plain
+    signed = build_notes("2.0.0", text, windows_signed=True, macos_signed=True)
+    assert "pas encore" not in signed
+    for name in ("Lumina.exe", ".dmg", ".deb", ".AppImage"):
+        assert name in signed
+
+
+def test_debian_version_sorts_before_the_final_one():
+    from scripts.package import debian_version, version
+
+    assert debian_version("2.1.0-rc1") == "2.1.0~rc1"
+    assert version() == VERSION
+
+
+def test_workflows_only_use_the_secrets_that_are_documented():
+    documented = (ROOT / "docs" / "SIGNING.md").read_text(encoding="utf-8")
+    for path in (ROOT / ".github" / "workflows").glob("*.yml"):
+        for name in re.findall(r"(?:secrets|vars)\.([A-Z_]+)", path.read_text(encoding="utf-8")):
+            assert name in documented, f"{path.name}: {name}"
+
+
+def test_desktop_files_share_one_identifier():
+    app_id = "io.github.louis765900.lumina"
+    for name in (f"assets/linux/{app_id}.policy", f"assets/linux/{app_id}.metainfo.xml"):
+        assert app_id in (ROOT / name).read_text(encoding="utf-8")
+    for name in ("main.py", "assets/lumina.desktop", "scripts/package.py"):
+        assert app_id in (ROOT / name).read_text(encoding="utf-8")

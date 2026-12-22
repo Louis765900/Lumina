@@ -37,7 +37,8 @@ _MIN_UNKNOWN_BYTES = 16 * 1024 * 1024  # smaller and without a file system: boot
 _NOT_VOLUMES = {"swap", "LVM2_member", "crypto_LUKS", "linux_raid_member", "squashfs"}
 
 
-def _entry(device: str, name: str, size: int, used: int, fs: str, mount: str, usb: bool) -> dict:
+def _entry(device: str, name: str, size: int, used: int, fs: str, mount: str, bus: str) -> dict:
+    kind = fs or "Non reconnu"
     return {
         "device": device,
         "name": name,
@@ -47,8 +48,8 @@ def _entry(device: str, name: str, size: int, used: int, fs: str, mount: str, us
         "used_bytes": used,
         "fs": fs,
         "mountpoint": mount,
-        "model": f"Volume {fs}" if fs else "Volume non reconnu",
-        "interface": "USB" if usb else "SATA/NVMe",
+        "model": kind if mount else f"{kind}, non monté",
+        "interface": bus,
         "kind": "logical",
     }
 
@@ -106,7 +107,12 @@ def list_linux_volumes(
         if disk.name.startswith(("loop", "ram", "zram", "sr", "fd")):
             continue
         real = os.path.realpath(disk).lower()
-        usb = _read(disk / "removable") == "1" or "/usb" in real
+        if _read(disk / "removable") == "1" or "/usb" in real:
+            bus = "USB"
+        elif disk.name.startswith("nvme"):
+            bus = "NVMe"
+        else:
+            bus = "SSD" if _read(disk / "queue" / "rotational") == "0" else "SATA"
         parts = sorted(p for p in disk.iterdir() if (p / "partition").is_file())
         for node in parts or [disk]:
             size = int(_read(node / "size") or 0) * 512
@@ -126,9 +132,7 @@ def list_linux_volumes(
                 label = "Système" if mount == "/" else os.path.basename(mount)
             what = "Volume" if node is disk else "Partition"
             title = f"{label} ({node.name})" if label else f"{what} {node.name}"
-            if not mount:
-                title += " — non montée" if node is not disk else " — non monté"
-            volumes.append(_entry(device, title, size, used(mount), fs, mount, usb))
+            volumes.append(_entry(device, title, size, used(mount), fs, mount, bus))
     return volumes
 
 
@@ -175,6 +179,10 @@ def _is_container(entry: dict) -> bool:
     return bool(_entries(entry, "APFSPhysicalStores"))
 
 
+def _bus(disk: dict) -> str:
+    return "USB" if _is_external(disk) else "SATA/NVMe"
+
+
 def _is_external(info: dict) -> bool:
     return (
         info.get("Internal") is False
@@ -206,7 +214,7 @@ def list_macos_volumes(
             title = f"{', '.join(names) or 'Conteneur APFS'} ({store})"
             size = int(entry.get("Size") or 0)
             volumes.append(
-                _entry(f"/dev/{store}", title, size, taken, "APFS", mount, _is_external(disk))
+                _entry(f"/dev/{store}", title, size, taken, "APFS", mount, _bus(disk))
             )
             continue
         disk = info(str(entry.get("DeviceIdentifier") or ""))
@@ -223,9 +231,9 @@ def list_macos_volumes(
             if content == "Microsoft Basic Data" or (mount and not fs):
                 fs = str(info(name).get("FilesystemName") or fs)
             label = str(part.get("VolumeName") or "")
-            title = f"{label} ({name})" if label else f"Partition {name} — non montée"
+            title = f"{label} ({name})" if label else f"Partition {name}"
             volumes.append(
-                _entry(f"/dev/{name}", title, size, used(mount), fs, mount, _is_external(disk))
+                _entry(f"/dev/{name}", title, size, used(mount), fs, mount, _bus(disk))
             )
     return volumes
 

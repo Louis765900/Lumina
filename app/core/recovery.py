@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-from app.core.platform import PLATFORM, make_dirs
+from app.core.platform import PLATFORM, give_to_user, make_dirs
 from app.core.platform import log_dir as default_log_dir
 from app.core.posix_disks import writes_on_source
 from app.core.settings import load_settings, save_settings
@@ -30,7 +30,7 @@ def ensure_lumina_log(log_dir: str | Path | None = None) -> Path:
     logger = logging.getLogger("lumina")
     logger.setLevel(logging.INFO)
     try:
-        target_dir.mkdir(parents=True, exist_ok=True)
+        make_dirs(target_dir)
         if not any(
             isinstance(handler, logging.FileHandler)
             and Path(getattr(handler, "baseFilename", "")) == log_path
@@ -44,6 +44,7 @@ def ensure_lumina_log(log_dir: str | Path | None = None) -> Path:
             )
             handler.setFormatter(logging.Formatter(_LOG_FORMAT))
             logger.addHandler(handler)
+            give_to_user(log_path)
     except OSError:
         if not any(isinstance(handler, logging.NullHandler) for handler in logger.handlers):
             logger.addHandler(logging.NullHandler())
@@ -77,9 +78,6 @@ def validate_recovery_destination(
             blocked=True,
             message="La destination de récupération doit être un dossier.",
         )
-    if create:
-        make_dirs(dest)
-
     dest_resolved = _resolve(dest)
     dest_drive = _drive_key(dest_resolved)
     warning = ""
@@ -95,6 +93,9 @@ def validate_recovery_destination(
         if warn and not warning:
             warning = warn
 
+    # Only now: a new folder is already something written on that disk.
+    if create:
+        make_dirs(dest)
     if warning:
         return DestinationCheck(dest_resolved, warning=True, message=warning)
     return DestinationCheck(dest_resolved)

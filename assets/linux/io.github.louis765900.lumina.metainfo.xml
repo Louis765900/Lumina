@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.louis765900.lumina</id>
+  <name>Lumina</name>
+  <summary>Recover deleted and lost files</summary>
+  <summary xml:lang="fr">Retrouvez vos fichiers effacés ou perdus</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <developer id="io.github.louis765900">
+    <name>Lumina contributors</name>
+  </developer>
+  <description>
+    <p>
+      Lumina finds deleted or lost photos, videos and documents on hard disks, USB keys, memory
+      cards and disk images. It never writes on the disk it reads.
+    </p>
+    <p xml:lang="fr">
+      Lumina retrouve les photos, vidéos et documents effacés ou perdus sur les disques durs, les
+      clés USB, les cartes mémoire et les images de disque. Rien n'est écrit sur le disque analysé.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.louis765900.lumina.desktop</launchable>
+  <url type="homepage">https://github.com/Louis765900/Lumina</url>
+  <url type="bugtracker">https://github.com/Louis765900/Lumina/issues</url>
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/Louis765900/Lumina/main/docs/screenshots/results.png</image>
+    </screenshot>
+  </screenshots>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="@VERSION@" date="@DATE@"/>
+  </releases>
+</component>

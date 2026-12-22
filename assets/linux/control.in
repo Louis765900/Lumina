@@ -1,0 +1,18 @@
+Package: @PACKAGE@
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: Lumina contributors <Louis765900@users.noreply.github.com>
+Installed-Size: @SIZE@
+Depends: @DEPENDS@
+Recommends: pkexec | policykit-1, smartmontools
+Section: utils
+Priority: optional
+Homepage: https://github.com/Louis765900/Lumina
+Description: recover deleted and lost files from disks and disk images
+ Lumina finds deleted or lost photos, videos and documents on hard disks,
+ USB keys, memory cards and disk images. It reads NTFS, FAT, exFAT, ext4,
+ HFS+ and APFS with the original names and folders, and searches the whole
+ disk for known file types when nothing else is left.
+ .
+ It copies a failing disk to an image first, and never writes on the disk
+ it reads.

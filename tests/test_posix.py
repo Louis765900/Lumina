@@ -69,9 +69,9 @@ def test_linux_lists_mounted_and_unmounted_volumes(tmp_path):
     assert system["name"] == "Système (sda1)"
     assert (system["mountpoint"], system["used_gb"]) == ("/", 5.0)
     usb = volumes["/dev/sdb1"]
-    assert usb["name"] == "Photos été (sdb1) — non montée"
+    assert usb["name"] == "Photos été (sdb1)"
     assert (usb["interface"], usb["fs"], usb["size_gb"]) == ("USB", "vfat", 32.0)
-    assert volumes["/dev/sdc"]["model"] == "Volume non reconnu"
+    assert volumes["/dev/sdc"]["model"] == "Non reconnu, non monté"
 
 
 def test_linux_shows_an_unlocked_volume_once(tmp_path):
@@ -157,7 +157,7 @@ def test_macos_volumes():
     assert (main["fs"], main["used_gb"], main["interface"]) == ("APFS", 211.0, "SATA/NVMe")
     card = volumes["/dev/disk4s1"]
     assert (card["name"], card["fs"], card["interface"]) == ("CARTE (disk4s1)", "FAT32", "USB")
-    assert volumes["/dev/disk4s2"]["name"] == "Partition disk4s2 — non montée"
+    assert volumes["/dev/disk4s2"]["name"] == "Partition disk4s2"
 
 
 def test_macos_disks():
@@ -250,8 +250,10 @@ def test_recovery_and_imaging_refuse_the_source_disk(stored_on, monkeypatch, tmp
         monkeypatch.setattr(module, "PLATFORM", "linux")
     check = recovery.validate_recovery_destination([{"device": "/dev/sda"}], tmp_path / "out")
     assert check.blocked is True
+    assert not (tmp_path / "out").exists()  # not even a folder on that disk
     ok = recovery.validate_recovery_destination([{"device": "/dev/sdb"}], tmp_path / "out")
     assert (ok.blocked, ok.warning) == (False, False)
+    assert (tmp_path / "out").is_dir()
     with pytest.raises(imaging.ImagingError, match="disque source"):
         imaging.check_destination("/dev/sda", tmp_path / "a.img", 10)
     imaging.check_destination("/dev/sdb", tmp_path / "a.img", 10)

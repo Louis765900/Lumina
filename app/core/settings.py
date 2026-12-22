@@ -7,6 +7,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from app.core.platform import give_to_user, make_dirs
+
 _log = logging.getLogger("lumina.settings")
 
 VALID_LANGUAGES = {"fr", "en"}
@@ -127,11 +129,12 @@ def load_settings(path: str | Path | None = None) -> dict[str, Any]:
 def save_settings(settings: Mapping[str, Any], path: str | Path | None = None) -> dict[str, Any]:
     validated = validate_settings(settings)
     target = Path(path) if path is not None else settings_path()
-    target.parent.mkdir(parents=True, exist_ok=True)
+    make_dirs(target.parent)
     tmp = target.with_suffix(target.suffix + ".tmp")
     with tmp.open("w", encoding="utf-8") as fh:
         json.dump(validated, fh, ensure_ascii=False, indent=2)
         fh.write("\n")
+    give_to_user(tmp)
     tmp.replace(target)
     return validated
 

@@ -27,7 +27,7 @@ import sys
 import threading
 from typing import Any
 
-from app.core.platform import give_to_user, make_dirs
+from app.core.platform import give_to_user, is_admin, make_dirs
 from app.core.version import VERSION
 
 _VERSION = VERSION
@@ -368,6 +368,8 @@ def _run_scan_sync(
         fd = os.open(raw, flags)
     except OSError as exc:
         print(f"Error: cannot open {raw!r}: {exc}", file=sys.stderr)
+        if isinstance(exc, PermissionError) and not is_admin():
+            print("Reading a disk needs administrator rights.", file=sys.stderr)
         return [], False
 
     try:

@@ -1,0 +1,14 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: Lumina
+Source: https://github.com/Louis765900/Lumina
+
+Files: *
+Copyright: Lumina contributors
+License: GPL-3+
+ On Debian systems, the full text of the GNU General Public License version 3
+ is in /usr/share/common-licenses/GPL-3.
+
+Files: usr/lib/lumina/_internal/PyQt6/*
+Copyright: Riverbank Computing Limited, The Qt Company Ltd.
+License: GPL-3 and LGPL-3
+ PyQt6 is used under the GPL version 3, Qt 6 under the LGPL version 3.

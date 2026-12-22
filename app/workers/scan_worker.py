@@ -17,7 +17,7 @@ from PyQt6.QtCore import QThread, pyqtSignal
 from app.core.dedup import _DedupIndex, claimed_runs
 from app.core.file_carver import ClaimSet
 from app.core.i18n import t
-from app.core.platform import log_dir
+from app.core.platform import give_to_user, log_dir, make_dirs
 from app.core.platform import to_raw_device as _to_raw_device
 from app.core.recovery import ensure_lumina_log
 from app.core.settings import is_demo_enabled
@@ -307,7 +307,7 @@ class ScanWorker(QThread):
 
         try:
             folder = Path(log_dir())
-            folder.mkdir(parents=True, exist_ok=True)
+            make_dirs(folder)
             checkpoint = folder / "scan_checkpoint.json"
             with self._lock:
                 snapshot = list(self._found_files)
@@ -315,6 +315,7 @@ class ScanWorker(QThread):
                 _json.dumps(snapshot, ensure_ascii=False, default=str, indent=2),
                 encoding="utf-8",
             )
+            give_to_user(checkpoint)
             _log.debug("[ScanWorker] Checkpoint saved: %d file(s).", len(snapshot))
         except Exception as exc:
             _log.debug("[ScanWorker] Checkpoint save failed: %s", exc)

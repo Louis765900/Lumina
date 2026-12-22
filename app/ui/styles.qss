@@ -513,11 +513,6 @@ QMessageBox QLabel {
     color: @TEXT;
 }
 
-QMessageBox QPushButton,
-QDialogButtonBox QPushButton {
-    min-width: 84px;
-}
-
 /* ── Splitters and sliders ────────────────────────────────── */
 QSplitter::handle {
     background-color: @LINE;

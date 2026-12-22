@@ -100,9 +100,9 @@ app = BUNDLE(
         "CFBundleDisplayName": APP_NAME,
         "CFBundleIdentifier": "com.lumina.recovery",
         "NSHighResolutionCapable": True,
-        "NSRequiresAquaSystemAppearance": False,  # honour macOS dark mode
-        "LSMinimumSystemVersion": "10.13",
+        "NSRequiresAquaSystemAppearance": True,  # the window is light, so is its title bar
+        "LSMinimumSystemVersion": "13.0",  # what Qt 6 asks for
         "LSApplicationCategoryType": "public.app-category.utilities",
-        "NSHumanReadableCopyright": "Lumina Data Recovery",
+        "NSHumanReadableCopyright": "Lumina contributors, GPL-3.0",
     },
 )

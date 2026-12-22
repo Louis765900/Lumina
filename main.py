@@ -165,6 +165,7 @@ def main():
     app.setApplicationName("Lumina")
     app.setApplicationVersion(VERSION)
     app.setOrganizationName("Lumina Data Recovery")
+    app.setDesktopFileName("io.github.louis765900.lumina")
     if sys.platform == "win32":
         # Own taskbar entry and icon instead of python.exe's when run from source.
         try:
@@ -183,8 +184,10 @@ def main():
 
     apply_theme(app)
 
+    trying = os.environ.get("LUMINA_TRY_WINDOW") == "1"  # scripts/try_package.py
+
     # Vérification des droits administrateur (root sur Linux et macOS)
-    if not is_admin() and not _continue_without_rights():
+    if not trying and not is_admin() and not _continue_without_rights():
         _startup("pas administrateur : arrêt")
         sys.exit(0)
 
@@ -207,7 +210,7 @@ def main():
     from app.ui.setup_wizard import ensure_setup_complete
 
     _startup("assistant de configuration")
-    if not ensure_setup_complete():
+    if not trying and not ensure_setup_complete():
         _startup("assistant fermé : arrêt")
         sys.exit(0)
 
@@ -218,7 +221,9 @@ def main():
     window = MainWindow()
     window.show()
     # Lumi's guided tour, the first time (or where it was left).
-    QTimer.singleShot(450, window.maybe_start_tour)
+    QTimer.singleShot(3000, app.quit) if trying else QTimer.singleShot(
+        450, window.maybe_start_tour
+    )
     _startup("fenêtre affichée")
     code = app.exec()
     _startup(f"fermeture normale (code {code})")

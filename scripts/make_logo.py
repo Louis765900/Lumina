@@ -11,7 +11,7 @@ Sources (the designer's masters, never edited by this script):
 Outputs:
     lumina.ico                          16..256 px, used by PyInstaller
     app/ui/assets/lumina.png            256 px, window, sidebar and wizard icon
-    assets/lumina.png                   256 px, Linux desktop icon (install_linux.sh)
+    assets/lumina.png                   256 px, Linux desktop icon (scripts/package.py)
     assets/lumina.icns                  macOS bundle icon (lumina_macos.spec)
     assets/logo/lumina-{64,128,256,512,1024}.png
     docs/assets/logo-128.png            GitHub Pages logo
