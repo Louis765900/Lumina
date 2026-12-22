@@ -91,14 +91,14 @@ app = BUNDLE(
     coll,
     name=f"{APP_NAME}.app",
     icon="assets/lumina.icns" if os.path.exists("assets/lumina.icns") else None,
-    bundle_identifier="com.lumina.recovery",
+    bundle_identifier="io.github.louis765900.lumina",
     version=APP_VERSION,
     info_plist={
         "CFBundleShortVersionString": APP_VERSION,
         "CFBundleVersion": APP_VERSION,
         "CFBundleName": APP_NAME,
         "CFBundleDisplayName": APP_NAME,
-        "CFBundleIdentifier": "com.lumina.recovery",
+        "CFBundleIdentifier": "io.github.louis765900.lumina",
         "NSHighResolutionCapable": True,
         "NSRequiresAquaSystemAppearance": True,  # the window is light, so is its title bar
         "LSMinimumSystemVersion": "13.0",  # what Qt 6 asks for

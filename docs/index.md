@@ -43,7 +43,7 @@ conservés quand c'est possible.
 
 - Image disque avec reprise, à la manière de `ddrescue`
 - Partitions MBR et GPT, disque entier ou image
-- NTFS, FAT12/16/32, exFAT, ext4, HFS+, avec les fichiers supprimés
+- NTFS, FAT12/16/32, exFAT, ext4, HFS+, APFS, avec les fichiers supprimés
 - Plus de 100 signatures : JPEG, PNG, RAW, MP4, MOV (même les QuickTime d'avant 2005), AVI, MPEG, MP3, PDF, Office, ZIP…
 - Taille exacte des fichiers et filtrage des faux positifs
 - Récupération uniquement vers un autre disque

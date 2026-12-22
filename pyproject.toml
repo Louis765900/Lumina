@@ -1,13 +1,15 @@
 [project]
 name = "lumina"
 dynamic = ["version"]
-description = "Lumina — Data Recovery for Windows"
+description = "Lumina — free data recovery for Windows, Linux and macOS"
 requires-python = ">=3.11"
 license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]
 readme = "README.md"
 classifiers = [
     "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
     "Programming Language :: Python :: 3",
     "Environment :: X11 Applications :: Qt",
     "Topic :: System :: Recovery Tools",

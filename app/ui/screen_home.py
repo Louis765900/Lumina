@@ -138,10 +138,13 @@ class DiskCard(QFrame):
             detail = f"{detail}  ·  {fs}" if detail else fs
         d_lbl = QLabel(detail)
         d_lbl.setStyleSheet(f"color: {MUTED}; font-size: 12px;")
-        info.addWidget(n_lbl)
+        head = QHBoxLayout()
+        head.setSpacing(12)
+        head.addWidget(n_lbl, stretch=1)
+        head.addWidget(kind)
+        info.addLayout(head)
         info.addWidget(d_lbl)
         top.addLayout(info, stretch=1)
-        top.addWidget(kind, alignment=Qt.AlignmentFlag.AlignTop)
         lay.addLayout(top)
         lay.addStretch()
 

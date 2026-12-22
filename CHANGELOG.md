@@ -19,6 +19,22 @@ numéros de version suivent [Semantic Versioning](https://semver.org/lang/fr/).
   latérale ou la touche F1.
 - La visite s'adapte à la taille de la fenêtre et à la mise à l'échelle de
   Windows (125 %, 150 %…).
+- Le moteur rapide (Rust) travaille aussi directement sur les disques, plus
+  seulement sur les images : 155 Mo/s au lieu de 12 sur un disque d'essai, avec
+  les mêmes fichiers. Les fichiers s'affichent au fur et à mesure, les zones
+  illisibles sont sautées, et ce qui est trouvé est gardé si le disque est
+  débranché.
+- Disques de Mac (APFS) : noms, dossiers, dates, fichiers compressés,
+  instantanés et fichiers supprimés. Les volumes chiffrés et les fichiers restés
+  sur iCloud sont expliqués au-dessus des résultats.
+- Linux : paquets `.deb` et `.AppImage`. Lumina demande lui-même le mot de passe
+  administrateur, liste aussi les volumes non montés, et les fichiers récupérés
+  appartiennent à l'utilisateur.
+- macOS : application `.dmg` pour les puces Apple et Intel, pas encore essayée
+  sur un vrai Mac.
+- Chaque fichier publié reçoit une attestation GitHub. La signature Windows
+  (SignPath) et Apple est prête et démarrera avec les certificats, voir
+  `docs/SIGNING.md`.
 
 ### Changé
 
@@ -30,6 +46,12 @@ numéros de version suivent [Semantic Versioning](https://semver.org/lang/fr/).
 
 ### Corrigé
 
+- Rien n'est plus écrit sur le disque source : un dossier vide pouvait y être
+  créé avant que Lumina refuse la destination, ou quand le dossier de
+  récupération par défaut s'y trouvait.
+- Le texte des boutons des messages n'est plus coupé, et trois disques tiennent
+  côte à côte dans la fenêtre.
+- Ligne de commande : l'option `--engine` était ignorée.
 - Écran des résultats dans une fenêtre étroite : les onglets de filtre, la
   case « Masquer les fichiers système » et le sous-titre ne sont plus coupés.
 

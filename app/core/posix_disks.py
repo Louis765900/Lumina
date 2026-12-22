@@ -48,7 +48,7 @@ def _entry(device: str, name: str, size: int, used: int, fs: str, mount: str, bu
         "used_bytes": used,
         "fs": fs,
         "mountpoint": mount,
-        "model": kind if mount else f"{kind}, non monté",
+        "model": f"{kind}, non monté" if fs and not mount else kind,
         "interface": bus,
         "kind": "logical",
     }

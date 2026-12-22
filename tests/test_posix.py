@@ -71,7 +71,7 @@ def test_linux_lists_mounted_and_unmounted_volumes(tmp_path):
     usb = volumes["/dev/sdb1"]
     assert usb["name"] == "Photos été (sdb1)"
     assert (usb["interface"], usb["fs"], usb["size_gb"]) == ("USB", "vfat", 32.0)
-    assert volumes["/dev/sdc"]["model"] == "Non reconnu, non monté"
+    assert volumes["/dev/sdc"]["model"] == "Non reconnu"
 
 
 def test_linux_shows_an_unlocked_volume_once(tmp_path):

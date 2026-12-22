@@ -32,7 +32,7 @@ python -m PyInstaller lumina.spec --noconfirm
 
 ## Architecture
 
-**Lumina** is a Windows-only PyQt6 desktop app for data recovery. It requires Administrator rights to open raw disk devices (`\\.\C:`, `\\.\PhysicalDrive0`). A UAC re-launch is triggered automatically on startup if not elevated.
+**Lumina** is a PyQt6 desktop app for data recovery on Windows (main platform), Linux and macOS (see Objectif 28). It requires Administrator rights to open raw disk devices (`\\.\C:`, `\\.\PhysicalDrive0`). A UAC re-launch is triggered automatically on startup if not elevated.
 
 Product version: **v2.0.0**. The only place it is written is `app/core/version.py`; `pyproject.toml` (dynamic version), the PyInstaller specs and the release workflow read it from there.
 
@@ -1162,6 +1162,30 @@ at their magic (257 / 32,769 bytes after the real start).
 - **Packaging**: specs already copy `app/ui/assets` recursively; `pyproject.toml` package data adds `assets/lumi/*.png`. Checked with a PyInstaller build (assets present, frozen app starts the tour).
 - **Docs**: `docs/screenshots/tour.png`, `tour_scan.png` (made by `scripts/make_screenshots.py`); README "Lumi, votre guide" section.
 - **Tests**: `tests/test_tutorial.py` (13 tests: steps/illustrations, settings validation, persistence and resume, card placement, full walk, back/skip, sidebar replay, refusal during scan, resize).
+
+### Objectif 26 — Rust engine on physical disks
+
+- `app/core/native/device.py` (`DeviceReader`): 4 KiB aligned reads, bad sectors re-read in 64 KiB steps then skipped with a growing jump, stalled and unplugged disks detected. `stream.py`: Python reads the disk once, in order, and streams the blocks to the helper; candidates are validated from memory, so the heads never go back.
+- Streamed scans emit files as they are found (the transaction buffer of Phase 4 remains for images). If the helper fails, Python carries on from the same offset.
+- CLI `--engine` is honoured. Tests: `tests/test_native_device.py`. Block device of 768 MB: 155 MB/s against 12 MB/s, same files.
+
+### Objectif 27 — APFS in full
+
+- `app/core/apfs.py` (container, checkpoints, object maps, file trees, snapshots, deleted files from old tree nodes) and `app/core/apple_compression.py` (zlib, LZVN, LZFSE). Damaged containers: spare superblocks, older checkpoints, block search.
+- `parser.notes` → `ScanWorker.notice` → banner of the results screen (encrypted volume, iCloud-only files, Fusion Drive). The CLI prints `Note: …` on stderr.
+- `tests/apfs_builder.py` writes synthetic containers. Compared with dissect.apfs on real macOS images: same files, same bytes. Not read: encrypted volumes.
+
+### Objectif 28 — Linux and macOS, packages, signing
+
+- `app/core/posix_disks.py`: volumes and disks from sysfs/udev and diskutil (15 s timeout); `backing_devices()` / `writes_on_source()` refuse a destination on the source disk (partitions, LVM, LUKS, APFS stores). On POSIX there is no drive letter: always use these, never compare paths.
+- `validate_recovery_destination()` creates the folder only once it is accepted: creating it is already a write on that disk.
+- Rights: `request_elevation()` (pkexec, osascript) starts the program again with `--elevated KEY=VALUE…`; `adopt_user_session()` at the top of `main.py` takes the session over. Anything written by the root process goes through `make_dirs()` / `give_to_user()`.
+- `main.py` is also the command line of the packages on Linux and macOS (`lumina scan …`).
+- `scripts/package.py deb|appimage|dmg`, `scripts/try_package.py` (version, native scan of a small image, real window). `lumina_linux.spec` drops GTK and kiosk plugins and leaves libstdc++, libgcc, fontconfig and freetype to the system.
+- Workflows: `packages.yml` (reusable: Windows, ubuntu-22.04 for an old glibc, macos-15 and macos-15-intel), called by `build.yml` and `release.yml`. Signing (SignPath, Developer ID + notarization) runs only for releases and only when the secrets of `docs/SIGNING.md` exist; a failed signature stops the release. Every file is attested.
+- Never write that Lumina is signed until `docs/SIGNING.md` says so. The macOS app has never been tried on a real Mac.
+- `QPushButton` in message boxes must not get a `min-width` in QSS: Qt then cuts longer texts.
+- Checked on a bare Ubuntu 24.04: `.deb` without Python installed, real polkit, normal user, loop disk (22 files, both engines identical, disk unchanged), AppImage with and without FUSE.
 
 ### Update policy
 

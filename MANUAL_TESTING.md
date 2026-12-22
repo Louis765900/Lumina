@@ -100,3 +100,27 @@ Reference case: IDE disk (e.g. Maxtor 2001) behind a USB-to-SATA/IDE adapter.
   - `app/ui/styles.qss`;
   - `app/ui/assets/lumina.png` and the six `app/ui/assets/lumi/*.png`;
   - `lumina.ico`.
+
+### Linux
+
+- `python scripts/build.py`, then `python scripts/package.py deb appimage`.
+- `python scripts/try_package.py /usr/bin/lumina` once the `.deb` is installed;
+  `python scripts/try_package.py dist/*.AppImage` as a normal user.
+- Start Lumina from the application menu: the password is asked by the system, the
+  window opens, and the files in `~/.config/lumina` belong to the user.
+- Refuse the password: Lumina says so and offers to continue without the rights.
+- Recover to a folder of the scanned disk: refused, and nothing is created there.
+
+### macOS (never tried on a real Mac yet)
+
+- Open the `.dmg`, drag Lumina to Applications, allow it in the system settings.
+- The password dialog appears, then the window opens as administrator.
+- The start-up disk and a USB key are listed with their names.
+- Scan a USB key. If macOS refuses to read a disk, give Lumina *Full Disk Access*.
+- Recover to a folder of the scanned disk: refused.
+
+### Signatures
+
+- Windows: *Properties → Digital Signatures* on `Lumina.exe`.
+- macOS: `spctl -a -vv /Applications/Lumina.app`.
+- All files: `gh attestation verify <file> -R Louis765900/Lumina`.

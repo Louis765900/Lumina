@@ -3,12 +3,13 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Louis765900/Lumina/actions/workflows/build.yml"><img src="https://github.com/Louis765900/Lumina/actions/workflows/build.yml/badge.svg" alt="Windows V2 Build & Test"></a>
+  <a href="https://github.com/Louis765900/Lumina/actions/workflows/build.yml"><img src="https://github.com/Louis765900/Lumina/actions/workflows/build.yml/badge.svg" alt="Fabrication et tests"></a>
   <a href="https://github.com/Louis765900/Lumina/releases"><img src="https://img.shields.io/github/v/release/Louis765900/Lumina?label=version&color=066BE2" alt="Version"></a>
   <a href="https://github.com/Louis765900/Lumina/releases"><img src="https://img.shields.io/github/downloads/Louis765900/Lumina/total?color=066BE2&label=t%C3%A9l%C3%A9chargements" alt="Téléchargements"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/Louis765900/Lumina?color=FF962B" alt="Licence"></a>
   <br>
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?logo=windows&logoColor=white" alt="Windows 10 | 11">
+  <img src="https://img.shields.io/badge/Linux-.deb%20%7C%20AppImage-E95420?logo=linux&logoColor=white" alt="Linux : .deb et AppImage">
   <img src="https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white" alt="Python 3.11+">
   <img src="https://img.shields.io/badge/moteur-Rust-B7410E?logo=rust&logoColor=white" alt="Moteur Rust">
   <img src="https://img.shields.io/badge/tests-590%2B-34C759" alt="Plus de 590 tests">
@@ -129,10 +130,10 @@ dossier d'origine quand le système de fichiers les connaît encore.
 | | |
 |---|---|
 | 💽 **Image disque** | Copie en plusieurs passes à la manière de `ddrescue` : les zones lentes ou abîmées sont sautées, puis reprises secteur par secteur. La copie peut reprendre après un arrêt et s'interrompt proprement si le disque ne répond plus. |
-| 🗂️ **Systèmes de fichiers** | NTFS (MFT), FAT12 / FAT16 / FAT32, exFAT, ext4 et HFS+, avec noms longs, dossiers et fichiers supprimés. Les partitions MBR, MBR étendues et GPT sont lues, donc on peut scanner un disque entier ou son image. APFS est détecté (volumes, chiffrement). |
+| 🗂️ **Systèmes de fichiers** | NTFS (MFT), FAT12 / FAT16 / FAT32, exFAT, ext4 et HFS+, avec noms longs, dossiers et fichiers supprimés. Les partitions MBR, MBR étendues et GPT sont lues, donc on peut scanner un disque entier ou son image. APFS (Mac) est lu en entier : volumes, fichiers compressés, instantanés et fichiers supprimés ; un volume chiffré est signalé. |
 | 🔎 **Recherche par contenu** | Plus de 100 signatures. Pour les formats courants, la taille exacte est retrouvée en suivant la structure du fichier : JPEG, PNG, GIF, TIFF et RAW d'appareils photo, MP4 / MOV (y compris les QuickTime d'avant 2005), AVI, MPEG, WMV, MP3, AAC, Ogg, FLAC, PDF, Office, ZIP, 7z, SQLite… |
 | 🧹 **Moins de bruit** | Un fichier n'est gardé que si sa structure est cohérente. Les miniatures intégrées aux photos et les images à l'intérieur d'une vidéo ou d'un document ne sont pas comptées comme fichiers séparés. Sur 32 Mo de données aléatoires, Lumina ne trouve aucun faux fichier. |
-| ⚡ **Moteur natif** | Un petit programme en Rust parcourt les images disque à plusieurs centaines de Mo/s. Le moteur Python prend le relais s'il est absent. |
+| ⚡ **Moteur natif** | Un petit programme en Rust parcourt les disques et leurs images, aussi vite que le disque peut être lu. Le moteur Python prend le relais s'il est absent. |
 | 🛡️ **Récupération sûre** | Lumina refuse d'enregistrer sur le disque analysé. Les fichiers fragmentés sont reconstitués morceau par morceau. Un fichier incomplet est signalé comme tel. |
 | 🩹 **Réparation** | Diagnostic et réparation des JPEG (début ou fin manquants) et des MP4 (index placé après les données). |
 | 🧾 **Rapports** | Export HTML et DFXML, empreintes SHA-256 des fichiers récupérés. |
@@ -141,7 +142,7 @@ dossier d'origine quand le système de fichiers les connaît encore.
 
 ## 📥 Installation
 
-### Le plus simple : l'exécutable
+### Windows
 
 1. Téléchargez **`Lumina.exe`** depuis la [page des versions](https://github.com/Louis765900/Lumina/releases), dans la version la plus récente.
    La 2.0.0 est la version stable : elle a été éprouvée sur un vrai sauvetage, un disque Maxtor de 2001 dont 13 865 photos et vidéos ont été récupérées.
@@ -149,12 +150,22 @@ dossier d'origine quand le système de fichiers les connaît encore.
 3. L'exécutable n'est pas encore signé. Si Windows SmartScreen l'arrête, cliquez sur **Informations complémentaires**, puis **Exécuter quand même**.
    Vous pouvez vérifier le fichier avec l'empreinte SHA-256 publiée à côté.
 
+### Linux
+
+Les paquets Linux arrivent avec la prochaine version, sur la même
+[page des versions](https://github.com/Louis765900/Lumina/releases) :
+
+- **Ubuntu 22.04, Debian 12, Mint 21 et plus récents** : le fichier `.deb`, à ouvrir d'un double-clic.
+- **Autres systèmes** : le fichier `.AppImage`. Clic droit → *Propriétés* → autorisez l'exécution, puis double-clic.
+
+Lumina demande le mot de passe de l'ordinateur au lancement, pour pouvoir lire les disques.
+
 ### Depuis le code source
 
 ```powershell
 git clone https://github.com/Louis765900/Lumina.git
 cd Lumina
-python scripts/build.py      # moteur Rust + tests + dist\Lumina.exe
+python scripts/build.py      # moteur Rust + tests + programme dans dist
 ```
 
 Il faut Python 3.11 ou plus. Rust est facultatif : avec `--skip-rust`, Lumina
@@ -214,7 +225,8 @@ lumina recover D:\Sauvetage\maxtor.img --files rapport.json --output D:\Sauvetag
 lumina scan E: --types jpg,png,mp4,mov --format csv --no-recover
 ```
 
-La commande `lumina` est installée par `pip install .` depuis le code source.
+Sous Linux, la commande `lumina` est installée par le `.deb`, et un disque se note
+`/dev/sdb` (avec `sudo`). Ailleurs, `pip install .` l'installe depuis le code source.
 Sans installation, utilisez `python -m app.cli.main` à la place.
 
 </details>
@@ -224,8 +236,8 @@ Sans installation, utilisez `python -m app.cli.main` à la place.
 | Plateforme | État |
 |---|---|
 | **Windows 10 / 11 (x64)** | ✅ Plateforme principale, testée en continu sur GitHub Actions |
-| **Linux** | 🧪 Fonctionne depuis le code source (`sudo python main.py`). Pas encore de paquet. |
-| **macOS** | 🗓️ Pas encore pour la V2. La [version 1.1.0](https://github.com/Louis765900/Lumina/releases/tag/v1.1.0) contient une application expérimentale, non signée et peu testée. Rien n'est prévu sur le Mac App Store pour l'instant. |
+| **Linux** | 🧪 Paquets `.deb` et `.AppImage` avec la prochaine version. Essayés sur Ubuntu 24.04. |
+| **macOS** | 🗓️ Une application `.dmg` est en préparation (puces Apple et Intel), pas encore essayée sur un vrai Mac. La [version 1.1.0](https://github.com/Louis765900/Lumina/releases/tag/v1.1.0) contient une application expérimentale, non signée et peu testée. Rien n'est prévu sur le Mac App Store pour l'instant. |
 
 ## 🔧 Comment ça marche
 
@@ -234,7 +246,7 @@ flowchart LR
     D[(Disque<br>clé USB<br>carte SD)] -->|lecture seule| I[Image disque<br>.img + carte]
     D -.->|scan direct| S
     I --> S{Scan}
-    S -->|rapide| FS[Système de fichiers<br>NTFS · FAT · exFAT · ext4 · HFS+]
+    S -->|rapide| FS[Système de fichiers<br>NTFS · FAT · exFAT · ext4 · HFS+ · APFS]
     S -->|complet| C[Recherche par contenu<br>Rust ou Python]
     FS --> R[Résultats<br>noms, dossiers, état]
     C --> R
@@ -261,10 +273,11 @@ Le code est organisé ainsi :
 - [x] Logo, icône et documentation illustrée
 - [x] Interface claire et sobre, avec la vraie barre de titre du système
 - [x] Nouvelle identité visuelle et visite guidée avec Lumi
-- [ ] Moteur Rust sur les disques physiques (pas seulement les images)
-- [ ] Parcours complet d'APFS
-- [ ] Exécutable signé
-- [ ] Paquets Linux et macOS
+- [x] Moteur Rust sur les disques physiques, pas seulement les images
+- [x] Parcours complet d'APFS : fichiers, instantanés, fichiers supprimés
+- [x] Paquets Linux (`.deb` et `.AppImage`)
+- [ ] Exécutable signé : tout est prêt, il reste à obtenir le certificat ([détails](docs/SIGNING.md))
+- [ ] Application macOS : à essayer sur de vrais Mac
 
 Le détail de chaque étape est dans le [journal des modifications](CHANGELOG.md).
 
@@ -277,6 +290,20 @@ Les rapports de bug, les idées et les pull requests sont les bienvenus. Voir
 Si Lumina vous a permis de retrouver des fichiers, dites-le dans une
 [discussion ou une issue](https://github.com/Louis765900/Lumina/issues) : c'est la
 meilleure façon de savoir ce qui marche sur de vrais disques.
+
+## 🔏 Code signing policy
+
+Lumina demande à être signé par la SignPath Foundation. Une fois la demande acceptée :
+*Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by
+[SignPath Foundation](https://signpath.org/).* D'ici là, les fichiers publiés ne sont pas signés.
+
+- Auteur, relecteur et approbateur des versions : [Louis765900](https://github.com/Louis765900).
+- Les fichiers publiés sont fabriqués par GitHub à partir de ce dépôt, jamais à la main.
+- Vie privée : *This program will not transfer any information to other networked systems
+  unless specifically requested by the user or the person installing or operating it.*
+  Lumina ne se connecte pas à Internet et n'envoie aucune donnée.
+
+L'état de la signature et la façon de vérifier un fichier sont dans [docs/SIGNING.md](docs/SIGNING.md).
 
 ## 📜 Licence
 
